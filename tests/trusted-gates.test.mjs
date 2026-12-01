@@ -3,10 +3,10 @@
 // no-suppressions.sh rejects newly added "switch the check off" comments.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { copyTemplate, tempDir, tempRepo, workflowStep, writeFiles } from './helpers.mjs';
+import { SKILL, copyTemplate, tempDir, tempRepo, workflowStep, writeFiles } from './helpers.mjs';
 
 // A tiny project whose only "lint" forbids the word FORBIDDEN in src/, configured by lint.conf.
 function project() {
@@ -143,6 +143,31 @@ test('the change that adds the full set of gate files passes no-suppressions.sh 
   assert.equal(ci.status, 0, `committed gate files vs base: ${ci.stdout}`);
   writeFiles(dir, { 'src/app.js': 'export const ok = 1; // eslint-disable-line\n' });
   assert.equal(run('bash scripts/no-suppressions.sh main').status, 1, 'other files are still checked');
+});
+
+test('a copy of the skill inside the project (project-level skills) does not trip no-suppressions.sh', () => {
+  // Hosts load project skills from .agents/skills/ or .claude/skills/. The skill's docs and templates
+  // quote suppression comments and skipped tests, which are examples, not suppressions.
+  const { dir, git } = tempRepo({ 'src/app.js': 'export const ok = 1;\n' });
+  copyTemplate('scripts/no-suppressions.sh', dir);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'gates');
+  git('branch', 'base');
+  git('checkout', '-q', '-b', 'add-skill');
+  for (const at of ['.agents/skills/trust-pyramid', '.claude/skills/trust-pyramid']) cpSync(SKILL, join(dir, at), { recursive: true });
+  const run = command => spawnSync('bash', ['-c', command], { cwd: dir, encoding: 'utf8' });
+  const local = run('bash scripts/no-suppressions.sh');
+  assert.equal(local.status, 0, `untracked skill copies: ${local.stdout}`);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'add the skill to the project');
+  const ci = run('bash scripts/no-suppressions.sh base');
+  assert.equal(ci.status, 0, `committed skill copies vs base: ${ci.stdout}`);
+  writeFiles(dir, { 'src/app.js': 'export const ok = 1; // eslint-disable-line\n', 'skills/other/notes.js': '// @ts-ignore\n' });
+  git('add', '-A');
+  const other = run('bash scripts/no-suppressions.sh base');
+  assert.equal(other.status, 1, 'files outside the skill copies are still checked');
+  assert.match(other.stdout, /src\/app\.js:1/);
+  assert.match(other.stdout, /skills\/other\/notes\.js:1/);
 });
 
 // The PR that introduces the gates: the base branch has none of them.

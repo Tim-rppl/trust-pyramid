@@ -17,11 +17,16 @@ SKIP_PATTERN='(^|[^A-Za-z0-9_$])(it|test|describe|suite|context|bench)[[:space:]
 TEST_FILE='(^|/)(tests?|__tests__|spec|e2e)/|[.](test|spec)[.][cm]?[jt]sx?$|_test[.](go|py)$|(^|/)test_[^/]*[.]py$'
 allowed=quality/allowed-suppressions.txt
 
-# This script names the patterns it looks for, so it must not scan itself: the change that first adds
-# it would fail on its own PATTERN line. Changes to it are protected by CODEOWNERS and trusted-check.
+# Not scanned, in both modes:
+# - this script: it names the patterns it looks for, so the change that first adds it would fail on its
+#   own PATTERN line (changes to it are protected by CODEOWNERS and trusted-check);
+# - lint fixtures: violating examples on purpose;
+# - a copy of this skill inside the project (project-level skills such as .agents/skills/ or
+#   .claude/skills/): its docs and templates quote suppressions as examples.
 self=scripts/no-suppressions.sh
-if [[ $# -gt 0 ]]; then diff=$(git diff "$1" -- . ':(exclude)lint/fixtures' ':(exclude)**/fixtures/**' ":(exclude)$self")
-else diff=$( { git diff HEAD -- . ':(exclude)lint/fixtures' ":(exclude)$self"; git ls-files --others --exclude-standard -z | grep -zvx "$self" | xargs -0 -I{} git diff --no-index /dev/null {} 2>/dev/null; } )
+excludes=(':(exclude)lint/fixtures' ':(exclude,glob)**/fixtures/**' ":(exclude)$self" ':(exclude,glob)**/skills/trust-pyramid/**')
+if [[ $# -gt 0 ]]; then diff=$(git diff "$1" -- . "${excludes[@]}")
+else diff=$( { git diff HEAD -- . "${excludes[@]}"; git ls-files --others --exclude-standard -z -- . "${excludes[@]}" | xargs -0 -I{} git diff --no-index /dev/null {} 2>/dev/null; } )
 fi
 
 scan() {  # scan <line pattern> <file pattern or empty>
