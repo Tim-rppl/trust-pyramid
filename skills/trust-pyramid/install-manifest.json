@@ -32,6 +32,12 @@
       "group": "core"
     },
     {
+      "template": "scripts/bash-hook.mjs",
+      "path": "scripts/bash-hook.mjs",
+      "category": "mechanism",
+      "group": "core"
+    },
+    {
       "template": "scripts/gate-report.mjs",
       "path": "scripts/gate-report.mjs",
       "category": "mechanism",
