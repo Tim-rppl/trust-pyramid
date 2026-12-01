@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **A project-level copy of the skill no longer trips `no-suppressions.sh`:** with the skill in the
+  project (`.agents/skills/trust-pyramid/`, `.claude/skills/trust-pyramid/`), its docs and its template
+  copy of the script were read as new suppressions, so adding or upgrading the skill failed the
+  check locally and in CI. Such copies are now skipped. Local runs also skip every `fixtures/`
+  directory, as CI runs already did.
+
+### Upgrade notes
+
+- `scripts/no-suppressions.sh` changes; the upgrade replaces or merges it.
+
 ## 0.5.0 - 2026-11-22
 
 The rule set now grows on its own. Field tests showed that installed projects gained no rules after

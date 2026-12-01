@@ -32,7 +32,10 @@ hooks fall to the same tricks. Three defenses, all installed by this skill:
    `eslint-disable`, `@ts-ignore`, `# noqa`, `# type: ignore` and similar, and when a test file gains
    a skipped or focused test (`it.skip`, `test.only`, `describe.skip`, `xit`, `{ skip: true }`,
    `@pytest.mark.skip`, `pytest.skip()`, `@unittest.skip`, Go `t.Skip()`). Exceptions go into
-   `quality/allowed-suppressions.txt`, which is protected. A deleted test is not detected.
+   `quality/allowed-suppressions.txt`, which is protected. A deleted test is not detected. Not
+   scanned: lint fixtures, and a copy of this skill inside the project (project-level skills such
+   as `.agents/skills/trust-pyramid/` or `.claude/skills/trust-pyramid/`), whose docs and templates
+   quote these patterns as examples.
 3. **Humans own the gate files** - `.github/CODEOWNERS` lists the protected paths; enable "Require
    review from Code Owners". Claude Code's `permissions.deny` in `.claude/settings.local.json` blocks
    the agent's edit tools on those paths (friction only: shell commands can still change files, which
