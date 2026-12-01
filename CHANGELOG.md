@@ -7,10 +7,18 @@
   copy of the script were read as new suppressions, so adding or upgrading the skill failed the
   check locally and in CI. Such copies are now skipped. Local runs also skip every `fixtures/`
   directory, as CI runs already did.
+- **Hooks on hosts that use `cmd.exe` on Windows can find bash:** new `scripts/bash-hook.mjs`
+  (`node scripts/bash-hook.mjs scripts/stop-gate.sh`) runs a gate script with Git Bash. Most Windows
+  machines have no `bash` on PATH, and a `bash.exe` in System32 is the WSL launcher. It looks next
+  to `git`, in the standard install folders and on PATH, passes stdin, stdout and the exit code
+  through, and ends visibly without blocking when no bash exists (`TRUST_BASH` overrides). Claude
+  Code and Codex registrations are unchanged.
 
 ### Upgrade notes
 
 - `scripts/no-suppressions.sh` changes; the upgrade replaces or merges it.
+- New `scripts/bash-hook.mjs`; the upgrade lists it under new templates. It is only needed for a
+  host that runs hook commands through `cmd.exe` on Windows (see `references/gates.md`).
 
 ## 0.5.0 - 2026-11-22
 

@@ -145,6 +145,13 @@ which a reminder inside a hook cannot.
   executable bit nor the shebang matters (Windows). Codex has no project-directory variable; its
   command finds the repository from the session directory (subfolders work) and, outside any
   repository, prints the same kind of visible `systemMessage` instead of failing with exit 127.
+  A host that starts hook commands through `cmd.exe` on Windows usually has no `bash` on PATH (Git
+  for Windows adds only `git.exe`, and a `bash.exe` in System32 is the WSL launcher). Register
+  `node scripts/bash-hook.mjs scripts/stop-gate.sh` there: it finds Git Bash next to `git`, in the
+  standard install folders or on PATH (never the WSL launcher), passes stdin, stdout and the exit
+  code through, and works from any directory in the repository. `TRUST_BASH` names bash explicitly.
+  Without any bash it prints a visible `systemMessage` and does not block. Check the host's own
+  Stop-hook output format; this launcher does not translate it.
 - Runs `scripts/check.sh`. Pass: prints `{}` to stdout and exits 0 (Codex requires JSON on stdout
   when a Stop hook exits 0; Claude Code accepts it).
 - Fail: prints `{"decision": "block", "reason": "<failures>"}` to stdout and exits 0. Both hosts

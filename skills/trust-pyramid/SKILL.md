@@ -211,6 +211,7 @@ Commit to a new branch. Never push or deploy unless the user asks.
 | `templates/quality/` | `quality/` (reviewer prompt, review config, dispositions, ledgers) |
 | `templates/scripts/review-gate.mjs` | `scripts/review-gate.mjs` |
 | `templates/scripts/gate-log.sh`, `templates/scripts/gate-report.mjs` | `scripts/` (record what the gates block; weekly summary) |
+| `templates/scripts/bash-hook.mjs` | `scripts/bash-hook.mjs` (runs a gate script with Git Bash for hosts that start hooks through cmd.exe on Windows) |
 | `templates/scripts/trusted-check.sh`, `templates/scripts/no-suppressions.sh` | `scripts/` (CI uses the base branch's copies) |
 | `templates/quality/protected-paths.txt`, `templates/quality/allowed-suppressions.txt` | `quality/` (edit the list for the project) |
 | `templates/quality/ADD_RULE.md`, `templates/quality/rule-candidates.md` | `quality/`: how the agent proposes a rule and, on a yes, adds it itself; and the ledger. Ledger reasons are never "protected" or "a maintainer must do it" |
