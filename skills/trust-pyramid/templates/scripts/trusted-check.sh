@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# CI entry point: check the PR's code with the BASE branch's rules.
+# CI job "check": run the PR's checks with the BASE branch's rules, next to the PR's code (its dependencies,
+# tests and build), which could therefore still interfere. scripts/policy-check.sh does not run PR code.
 # A PR (written by an agent) can edit scripts/check.sh, lint configs or the review gate. If CI ran
 # the PR's own copies, deleting a check or turning a rule off would pass. This script restores every
 # protected path from the base commit before running the checks, so loosening a rule never takes
 # effect in the PR that loosens it. New or stricter rules take effect after they merge.
 #   scripts/trusted-check.sh <base-ref> [command...]     default command: bash scripts/check.sh --all
+# Entries of quality/protected-paths.txt with * or ? are patterns (**/.npmrc: in any folder). A new file
+# that matches the list is reported; a new config file is also removed for this run, so it cannot change
+# a check, except tsconfig*.json and jsconfig*.json, which a new package needs to build.
 # Fails closed: when a protected file cannot be compared or restored, nothing runs and the exit status is 1.
 # What this does not stop: "Known bypasses" in the trust-pyramid skill's references/gates.md.
 set -uo pipefail
@@ -31,23 +35,44 @@ if ! git cat-file -e "$base:scripts/trusted-check.sh" 2>/dev/null; then
 fi
 
 # The list itself comes from the base commit, so a PR cannot shrink it.
-protected=$(git show "$base:quality/protected-paths.txt" 2>/dev/null | grep -vE '^\s*(#|$)')
+protected=$(git show "$base:quality/protected-paths.txt" 2>/dev/null | tr -d '\r' | grep -vE '^[[:space:]]*(#|$)')
 if [[ -z "$protected" ]]; then
   echo "quality/protected-paths.txt is missing on $base; refusing to run untrusted gates." >&2
   exit 1
 fi
 
-changed=()
-while IFS= read -r path; do
-  # Only paths that exist on base can be restored; anything else is new and checked by the reviewer.
-  if git cat-file -e "$base:${path%/}" 2>/dev/null; then
-    git diff --quiet "$base" -- "$path"
-    case $? in
-      0) ;;
-      1) changed+=("$path") ;;
-      *) refuse "cannot compare $path with $base" ;;
-    esac
-    git checkout -q "$base" -- "$path" || refuse "cannot restore $path from $base"
+# An entry with * or ? is a pattern (**/ matches any folder, also none); any other is a path from the root.
+pathspec() {
+  case "$1" in
+    *[*?]*/) printf ':(top,glob)%s**' "$1" ;;
+    *[*?]*) printf ':(top,glob)%s' "$1" ;;
+    *) printf ':(top,literal)%s' "${1%/}" ;;
+  esac
+}
+changed=(); added=()
+while IFS= read -r entry; do
+  spec=$(pathspec "$entry")
+  git diff --quiet "$base" -- "$spec"
+  case $? in
+    0|1) ;;
+    *) refuse "cannot compare $entry with $base" ;;
+  esac
+  while IFS= read -r -d '' state && IFS= read -r -d '' path; do
+    if [[ "$state" != A ]]; then
+      changed+=("$path")
+      git checkout -q "$base" -- ":(top,literal)$path" || refuse "cannot restore $path from $base"
+      continue
+    fi
+    # New: scripts/ and other folders hold more than gates, so their new files stay.
+    if [[ "$entry" == */ || "${path##*/}" == [tj]sconfig*.json ]]; then added+=("$path")
+    else
+      rm -f -- "./$path" || refuse "cannot remove the new $path"
+      added+=("$path (removed for this run)")
+    fi
+  done < <(git diff --no-renames --name-status -z "$base" -- "$spec")
+  # Also when nothing differs: the index and the files on disk must both be the base's.
+  if git cat-file -e "$base:${entry%/}" 2>/dev/null; then
+    git checkout -q "$base" -- "$spec" || refuse "cannot restore $entry from $base"
   fi
 done <<<"$protected"
 
@@ -92,6 +117,10 @@ if (( ${#changed[@]} )); then
   echo "Note: this PR changes protected quality files; they are NOT used for this run (base versions are):"
   printf '  - %s\n' "${changed[@]}"
   echo "Changes to them need a code owner's approval and take effect after merge."
+fi
+if (( ${#added[@]} )); then
+  echo "Note: this PR adds files that quality/protected-paths.txt protects. Read them before merging:"
+  printf '  - new: %s\n' "${added[@]}"
 fi
 
 status=0

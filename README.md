@@ -188,12 +188,13 @@ not replace reading the changes that matter. The gates stop repeated mistakes an
 they do not stop someone, or an agent, determined to get around them:
 
 - **The workflow file comes from the pull request.** A pull request that edits `.github/workflows/`
-  can replace the checks. Teams can require code-owner review for that; a single maintainer has no
-  enforced protection, so look at every change under `.github/`.
-- **The pull request's code runs next to the gates.** Its tests and install scripts run in the same CI
-  job and can change the gate scripts there.
-- **New config files are not restored.** Only files that exist on `main` and are listed in
-  `quality/protected-paths.txt` are. A new `.npmrc` or `ruff.toml`, for example, can change what a check does.
+  can replace the checks. Code-owner review stops that when the agent has its own GitHub identity
+  ([protection levels](docs/PROTECTION.md)); otherwise, look at every change under `.github/`.
+- **The pull request's tests can interfere with the job that runs them.** Lint and the suppression scan
+  also run in a separate job, `policy`, that starts none of the pull request's code. Tests, builds and
+  type checks do not have that.
+- **Config files that are not on the list can change a check.** `quality/protected-paths.txt` covers common
+  ones in every folder (`.npmrc`, `tsconfig*.json`, `ruff.toml`, `mypy.ini`); add your project's others.
 - **Local gates can be switched off,** and pre-commit checks the files on disk, not the staged version.
 - **Reviewer evidence can be hollow.** The reviewer gate cannot tell whether a test is meaningful.
 
@@ -232,7 +233,8 @@ in code and gates that run on their own.
 new code only, with the backlog recorded.
 
 **Do I need GitHub?** The local gates work anywhere. Making checks mandatory before a merge needs
-CI with branch protection; the templates target GitHub Actions.
+CI with branch protection; the templates target GitHub Actions. [Protection levels](docs/PROTECTION.md)
+shows the setups, from local only to approval for gate changes.
 
 ## Related
 

@@ -97,14 +97,18 @@ plus a pytest test that asserts each rule code and line on `violations.py` and n
 
 ```bash
 CHECKS=(
-  "app/ tests/ lint/ pyproject.toml|python: ruff|.venv/bin/ruff check --quiet --output-format concise . && .venv/bin/ruff format --check --quiet ."
-  "app/ tests/ pyproject.toml|python: mypy --strict|.venv/bin/mypy --no-error-summary"
+  "app/ tests/ lint/ pyproject.toml|python: ruff|.venv/bin/ruff check --config pyproject.toml --quiet --output-format concise . && .venv/bin/ruff format --config pyproject.toml --check --quiet .|policy"
+  "app/ tests/ pyproject.toml|python: mypy --strict|.venv/bin/mypy --config-file pyproject.toml --no-error-summary"
   "app/ pyproject.toml|python: layer boundaries|.venv/bin/lint-imports --no-cache"
-  "app/ lint/|python: project rules|.venv/bin/python -m lint.project_rules"
+  "app/ lint/|python: project rules|.venv/bin/python lint/project_rules.py|policy"
   "app/ tests/ lint/ pyproject.toml|python: tests|.venv/bin/pytest -q -rf --tb=short -p no:warnings"
   "app/static/ lint/js/|frontend: lint + rule fixtures|npm --prefix lint/js run --silent lint && npm --prefix lint/js run --silent test"
 )
 ```
+
+The checks marked `policy` also run in the CI job that starts none of the PR's code; mark the `SETUP`
+entry that installs `.venv` with `|policy` too. Use `python lint/project_rules.py` there, not `python -m`:
+`-m` puts the repository root, and with it the PR's files, on the import path.
 
 **Fake model server in pytest:** a session fixture starts `node verify/fake-openai.mjs` on a free
 port (pass `FAKE_OPENAI_PORT`, optionally `FAKE_OPENAI_FIXTURES`), waits for `/health`, yields the

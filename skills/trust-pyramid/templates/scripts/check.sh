@@ -5,6 +5,7 @@
 #   scripts/check.sh --all      everything (CI)
 #   scripts/check.sh --fast     only checks marked |fast (the agent's Stop hook: seconds, not minutes)
 #   scripts/check.sh --setup    install the dependencies listed in SETUP that are missing (a fresh worktree)
+#   --policy (with --all or --setup)   only the entries marked |policy (CI, scripts/policy-check.sh)
 # Exit status: 0 pass, 1 a check failed, 3 dependencies in SETUP are missing, so no check ran.
 # With TRUST_GATE set (stop-hook, pre-commit, ci), each failing check is recorded by scripts/gate-log.sh.
 # Every check has a time limit, so a test that never exits (an open socket, a timer) fails with a clear
@@ -13,29 +14,36 @@
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
-# One line per check: <space-separated path prefixes>|<label>|<command>[|fast][,timeout=<seconds>]
+# One line per check: <space-separated path prefixes>|<label>|<command>[|fast][,policy][,timeout=<seconds>]
 # Mark cheap checks (typecheck, lint, fast unit tests) with |fast. The Stop hook runs only those;
 # pre-commit and CI run everything.
+# Mark a check with policy when it only reads files: lint, boundary rules. CI runs those in the job "policy"
+# with the base branch's rules and tools, where the PR's code never runs. Call the tool directly and name
+# its config file: an npm script, or a config file the tool finds by itself, can come from the PR. Never
+# mark a test, build or type check that needs the project's dependencies.
 # A prefix is literal text, not a pattern: "app/[id]/" means exactly that. It cannot contain a space.
 # A prefix of "." runs the check on any change. Keep commands simple; put anything with
 # $(...) or loops in a script file (it would expand when this array is defined).
 # Prefer failure-focused reporters: node --test --test-reporter=spec, pytest -q -rf --tb=short.
 # trust-pyramid:project-start checks (upgrades keep this section as the project wrote it)
 CHECKS=(
-  "web/ shared/|web: typecheck + lint|npm --prefix web run --silent lint|fast"
+  "web/ server/ shared/ lint/|lint|node lint/oxlint.mjs -c .oxlintrc.json --disable-nested-config web server shared|fast,policy"
+  "web/ shared/|web: typecheck|node web/node_modules/typescript/bin/tsc -p web/tsconfig.json --noEmit|fast"
   "web/ shared/|web: unit tests|npm --prefix web run --silent test"
-  "server/ shared/|server: typecheck + lint|npm --prefix server run --silent lint|fast"
+  "server/ shared/|server: typecheck|node server/node_modules/typescript/bin/tsc -p server/tsconfig.json --noEmit|fast"
   "server/ shared/|server: unit tests|npm --prefix server run --silent test"
   ".|no new suppression comments|bash scripts/no-suppressions.sh|fast"
   # Python example:
-  # "app/ tests/ lint/ pyproject.toml|python: ruff + mypy|.venv/bin/ruff check . && .venv/bin/mypy --strict app"
+  # "app/ tests/ lint/ pyproject.toml|python: ruff|.venv/bin/ruff check --config pyproject.toml .|fast,policy"
+  # "app/ pyproject.toml|python: mypy|.venv/bin/mypy --config-file pyproject.toml --strict app"
   # "app/ tests/ pyproject.toml|python: tests|.venv/bin/pytest -q -rf --tb=short"
 )
 # trust-pyramid:project-end checks
 
 # trust-pyramid:project-start local
 # Dependencies the checks need, one per package:
-#   <path that exists once installed>|<install command>[|<path prefixes of the changes that need it>]
+#   <path that exists once installed>|<install command>[|<path prefixes of the changes that need it>[|policy]]
+# Mark the packages with policy that the checks marked policy need (the linter).
 # A fresh git worktree has none, and missing tools would read as failures in the change. When a
 # change touches the prefixes of a missing entry (no prefixes: any change; --all: always), check.sh
 # runs nothing, says "setup needed" and exits 3, and  scripts/check.sh --setup  installs it. Use the
@@ -43,7 +51,7 @@ CHECKS=(
 # node_modules/.package-lock.json: npm writes it last, so an install still running counts as missing.
 SETUP=(
   # "web/node_modules/.package-lock.json|npm --prefix web ci|web/ shared/"
-  # "lint/node_modules/.package-lock.json|npm --prefix lint ci|web/ server/ shared/ lint/"
+  # "lint/node_modules/.package-lock.json|npm --prefix lint ci|web/ server/ shared/ lint/|policy"
 )
 # Test suites check.sh does not run (they need an emulator, a database, a device...), with where
 # they do run: <label>|<reason>. They are printed after the results, so a green list is not read as
@@ -53,10 +61,15 @@ NOT_RUN=(
 )
 # trust-pyramid:project-end local
 
+policy=0; args=()
+for arg in "$@"; do if [[ "$arg" == --policy ]]; then policy=1; else args+=("$arg"); fi; done
+set -- ${args[@]+"${args[@]}"}
+
 missing_setup() {  # one "<path>|<command>|<prefixes>" line per missing dependency
-  local entry path install prefixes
+  local entry path install prefixes flags
   for entry in ${SETUP[@]+"${SETUP[@]}"}; do
-    IFS='|' read -r path install prefixes <<<"$entry"
+    IFS='|' read -r path install prefixes flags <<<"$entry"
+    (( policy )) && [[ "$flags" != policy ]] && continue
     [[ -e "$path" ]] || printf '%s|%s|%s\n' "$path" "$install" "${prefixes:-.}"
   done
 }
@@ -153,13 +166,26 @@ run_limited() {
 # a check that needs it): a failure then may be the missing tool, so it is reported as setup, not logged.
 unsure=$(missing_setup)
 failed=0
+# Not a protection (the table comes from the base branch), a reminder for whoever edits it.
+RUNS_CODE='(^|[;&|(]|[[:space:]])(([^[:space:]]*/)?(npm|npx|pnpm|yarn|bun|bunx|pytest|python[0-9.]*[[:space:]]+-m)|node[[:space:]]+--test)([[:space:]]|$)'
+policy_ran=0
 for entry in "${CHECKS[@]}"; do
   IFS='|' read -r prefixes label command flags <<<"$entry"
-  speed=""; limit=""
+  speed=""; limit=""; reads_only=0
   for option in ${flags//,/ }; do  # word splitting on purpose (an empty array breaks bash 3.2 with set -u)
-    case "$option" in fast) speed=fast ;; timeout=*) limit=${option#timeout=} ;; esac
+    case "$option" in fast) speed=fast ;; policy) reads_only=1 ;; timeout=*) limit=${option#timeout=} ;; esac
   done
   (( fast_only )) && [[ "$speed" != "fast" ]] && continue
+  if (( policy )); then
+    (( reads_only )) || continue
+    policy_ran=1
+    if [[ "$command" =~ $RUNS_CODE ]]; then
+      echo "✗ $label"
+      echo "This check is marked policy but runs \"${BASH_REMATCH[2]}\", which can run code or read settings from the PR."
+      echo "Call the tool directly with its config file, or remove the policy mark (it then runs in the job \"check\")."
+      failed=1; continue
+    fi
+  fi
   applies "$prefixes" || continue
   [[ "$speed" == fast ]] && default=120 || default=900
   limit=${limit:-${TRUST_CHECK_TIMEOUT:-$default}}
@@ -182,7 +208,8 @@ for entry in "${CHECKS[@]}"; do
   failed=1
 done
 
-if (( ! fast_only )); then
+(( policy && ! policy_ran )) && echo "• No check is marked policy, so lint runs only next to the PR's code (scripts/check.sh, CHECKS)."
+if (( ! fast_only && ! policy )); then
   for entry in ${NOT_RUN[@]+"${NOT_RUN[@]}"}; do
     IFS='|' read -r label reason <<<"$entry"
     echo "• not run here: $label ($reason)"

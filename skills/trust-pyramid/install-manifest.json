@@ -44,6 +44,12 @@
       "group": "core"
     },
     {
+      "template": "scripts/policy-check.sh",
+      "path": "scripts/policy-check.sh",
+      "category": "mechanism",
+      "group": "core"
+    },
+    {
       "template": "scripts/no-suppressions.sh",
       "path": "scripts/no-suppressions.sh",
       "category": "mechanism",
