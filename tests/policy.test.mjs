@@ -132,7 +132,7 @@ test("policy runs no install script and no test of the PR; check runs both", () 
   assert.doesNotMatch(policy.log, /PR (INSTALL SCRIPT|TEST) RAN/);
   for (const file of ['installed-by-pr', 'tested-by-pr']) assert.equal(existsSync(join(policy.clone, file)), false, file);
   // Control: the same PR in the job that is meant to run its code.
-  const check = job('check', { dir, git }, { before: 'npm --prefix web install --offline --no-audit --no-fund --foreground-scripts && bash lint/install.sh' });
+  const check = job('check', { dir, git }, { before: '(cd web && npm install --offline --no-audit --no-fund --foreground-scripts) && bash lint/install.sh' });
   assert.equal(check.status, 0, check.log);
   for (const file of ['installed-by-pr', 'tested-by-pr']) assert.equal(existsSync(join(check.clone, file)), true, `check: ${file}`);
 });
