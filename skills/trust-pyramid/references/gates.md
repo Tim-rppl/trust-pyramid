@@ -34,7 +34,10 @@ hooks fall to the same tricks. Three defenses, all installed by this skill:
    `#[allow(...)]` and similar (the `FORMS` list in the script), and when a test file gains
    a skipped or focused test (`it.skip`, `test.only`, `describe.skip`, `xit`, `{ skip: true }`,
    `@pytest.mark.skip`, `pytestmark = pytest.mark.skip`, `pytest.skip()`, `@unittest.skip`, Go `t.Skip()`). Exceptions go into
-   `quality/allowed-suppressions.txt`, which is protected. A deleted test is not detected. In CI it
+   `quality/allowed-suppressions.txt`, which is protected. A deleted test is not detected.
+   A suppression that moves within its file is not new when it is unchanged (indentation aside) and still
+   covers the same code, and that code is found once in the old and the new version of the file. In
+   another file, on other code, reworded, copied, or in any unclear case it counts as new. In CI it
    looks at what the branch added since it left the base branch (the merge base), so the checkout needs
    the full history (`fetch-depth: 0`). Not scanned: lint fixtures, and a copy of this skill in
    `.agents/skills/trust-pyramid/` or `.claude/skills/trust-pyramid/` at the repository root, whose

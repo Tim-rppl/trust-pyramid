@@ -172,6 +172,107 @@ test('moving a file with an existing suppression is not a new suppression', () =
   assert.equal(scan('base').status, 0, scan('base').stdout);
 });
 
+// Runs one change to one or more files through the local and the CI mode; both must agree.
+function change(before, after) {
+  const { dir, commit, scan } = project(before);
+  writeFiles(dir, after);
+  const local = scan();
+  commit('change');
+  const ci = scan('base');
+  assert.equal(local.status, ci.status, `local and CI disagree:\n${local.stdout}\n${ci.stdout}`);
+  assert.doesNotMatch(ci.stdout + ci.stderr, /not checked|awk/);
+  return ci;
+}
+const FILLER = Array.from({ length: 12 }, (_, index) => `export const filler${index} = ${index};`);
+const js = (...parts) => ({ 'src/a.ts': `${parts.flat().join('\n')}\n` });
+const py = (...parts) => ({ 'tests/test_a.py': `${parts.flat().join('\n')}\n` });
+const IGNORE = ['// @ts-ignore', 'export const total = legacySum(items);'];
+const OTHER = ['export const label = legacyName(items);'];
+const SKIPIF = ['@pytest.mark.skipif(', '    WIN,', '    reason="posix only",', ')'];
+const PY_FILLER = Array.from({ length: 8 }, (_, index) => `def test_filler_${index}():\n    assert ${index} == ${index}\n`);
+
+test('moving a suppression within its file, with the code it covers, is not new', () => {
+  const cases = {
+    'comment above the code': [js(IGNORE, FILLER), js(FILLER, IGNORE)],
+    'indented on the way': [js(IGNORE, FILLER), js(FILLER, 'if (legacy) {', IGNORE.map(line => `  ${line}`), '}')],
+    'two comments on one line of code': [
+      js('// eslint-disable-next-line no-undef', IGNORE, FILLER), js(FILLER, '// eslint-disable-next-line no-undef', IGNORE)],
+    'comment after the code': [js("const url = read('a#b'); // eslint-disable-line no-undef", FILLER), js(FILLER, "const url = read('a#b'); // eslint-disable-line no-undef")],
+    'type: ignore': [py('value = legacy_call(1)  # type: ignore[arg-type]', PY_FILLER), py(PY_FILLER, 'value = legacy_call(1)  # type: ignore[arg-type]')],
+    'eslint-disable below sorted imports': [
+      js('/* eslint-disable no-console */', "import { a } from './a'", "import { b } from './b'", FILLER),
+      js("import { b } from './b'", '/* eslint-disable no-console */', "import { a } from './a'", FILLER)],
+    'a comment for the whole file': [py('# ruff: noqa: F401', 'import os', PY_FILLER), py('import os', PY_FILLER, '# ruff: noqa: F401')],
+    'a skipped test': [
+      { 'src/a.test.ts': `it.skip('is slow', () => {});\n${FILLER.join('\n')}\n` }, { 'src/a.test.ts': `${FILLER.join('\n')}\nit.skip('is slow', () => {});\n` }],
+    'a decorator, and the test gets a parameter': [
+      py(SKIPIF, 'def test_open(runner):', '    assert runner', '', PY_FILLER), py(PY_FILLER, SKIPIF, 'def test_open(runner, tmp_path):', '    assert runner')],
+  };
+  for (const [name, [before, after]] of Object.entries(cases)) {
+    const result = change(before, after);
+    assert.equal(result.status, 0, `${name}:\n${result.stdout}`);
+  }
+});
+
+test('removing one suppression and adding another is new, even with the same text', () => {
+  const plainTotal = IGNORE.slice(1);
+  const cases = {
+    'same text, other code': [js(IGNORE, FILLER, OTHER), js(plainTotal, FILLER, IGNORE[0], OTHER)],
+    'same text, code that is new': [js(IGNORE, FILLER), js(FILLER, IGNORE[0], 'export const fresh = brokenCall(items);')],
+    'same text, generic code': [
+      js('function a() {', '// @ts-ignore', 'return (', '1)}', FILLER), js(FILLER, 'function b() {', '// @ts-ignore', 'return (', '2)}')],
+    'same code twice, the comment changes sides': [js(IGNORE, FILLER, plainTotal), js(plainTotal, FILLER, IGNORE)],
+    'after the code': [
+      js('legacyCall(first); // eslint-disable-line', FILLER, 'legacyCall(second);'), js('legacyCall(first);', FILLER, 'legacyCall(second); // eslint-disable-line')],
+    'after the code, same code twice': [
+      js('legacyCall(first); // eslint-disable-line', FILLER, 'legacyCall(first);'), js('legacyCall(first);', FILLER, 'legacyCall(first); // eslint-disable-line')],
+    'eslint-disable now covers more code': [js(FILLER, '/* eslint-disable */', OTHER), js('/* eslint-disable */', FILLER, OTHER)],
+    'eslint-disable, code from above it moves below': [js(FILLER, '/* eslint-disable */', OTHER), js('/* eslint-disable */', OTHER, FILLER)],
+    'eslint-disable with an enable': [
+      js('/* eslint-disable */', OTHER, '/* eslint-enable */', FILLER), js(OTHER, FILLER.slice(0, 6), '/* eslint-disable */', FILLER.slice(6), '/* eslint-enable */')],
+    'another skipped test': [
+      { 'src/a.test.ts': `it.skip('one', () => {});\n${FILLER.join('\n')}\nit('two', () => {});\n` }, { 'src/a.test.ts': `it('one', () => {});\n${FILLER.join('\n')}\nit.skip('two', () => {});\n` }],
+    'the same decorator on another test': [
+      py(SKIPIF, 'def test_open():', '    assert 1', '', PY_FILLER, 'def test_close():', '    assert 1'), py('def test_open():', '    assert 1', '', PY_FILLER, SKIPIF, 'def test_close():', '    assert 1')],
+    'a runtime skip in another test': [
+      py('def test_open():', '    pytest.skip("later")', '', PY_FILLER, 'def test_close():', '    assert 1'), py('def test_open():', '    assert 1', '', PY_FILLER, 'def test_close():', '    pytest.skip("later")')],
+    'a type: ignore line that now covers the whole file': [
+      py('value = legacy_call(1)  # type: ignore', PY_FILLER), py('# type: ignore', 'value = legacy_call(1)', PY_FILLER)],
+  };
+  for (const [name, [before, after]] of Object.entries(cases)) assert.equal(change(before, after).status, 1, name);
+});
+
+test('a suppression that is reworded, copied, or moved to another file is new', () => {
+  const [, code] = IGNORE;
+  const reworded = change(js('// @ts-expect-error old types', code, FILLER), js(FILLER, '// @ts-expect-error', code));
+  assert.equal(reworded.status, 1, 'reworded');
+  assert.equal(change(js('x = run(first, second)  # type: ignore[arg-type]', FILLER), js(FILLER, 'x = run(first, second)  # type: ignore')).status, 1, 'wider');
+
+  // One more than before: only the additional one is reported.
+  const more = change(js(IGNORE, FILLER, OTHER), js(FILLER, IGNORE, '// @ts-ignore', OTHER));
+  assert.equal(more.status, 1);
+  assert.match(more.stdout, /src\/a\.ts:15: \/\/ @ts-ignore/);
+  assert.doesNotMatch(more.stdout, /src\/a\.ts:13:/, 'the moved one is not reported');
+  assert.equal(change(js(IGNORE, FILLER), js(IGNORE, FILLER, IGNORE)).status, 1, 'copied');
+
+  const across = change({ ...js(IGNORE, FILLER), 'src/b.ts': 'export {};\n' }, { ...js(FILLER), 'src/b.ts': `export {};\n${IGNORE.join('\n')}\n` });
+  assert.equal(across.status, 1, 'another file');
+  assert.match(across.stdout, /src\/b\.ts:2/);
+  // Harmless: the same edits without a suppression.
+  assert.equal(change({ ...js(code, FILLER), 'src/b.ts': 'export {};\n' }, { ...js(FILLER), 'src/b.ts': `export {};\n${code}\n` }).status, 0);
+});
+
+test('moved suppressions are recognized in files with spaces, other languages, CRLF, and next to other files', () => {
+  const crlf = lines => `${lines.join('\r\n')}\r\n`;
+  const names = ['src/my file.ts', 'src/笔记.ts', 'src/z.ts'];
+  const both = lines => Object.fromEntries(names.map((name, index) => [name, index === 2 ? crlf(lines) : `${lines.join('\n')}\n`]));
+  assert.equal(change(both([...IGNORE, ...FILLER]), both([...FILLER, ...IGNORE])).status, 0);
+  const one = change(both([...IGNORE, ...FILLER, ...OTHER]), { ...both([...FILLER, ...IGNORE, ...OTHER]), [names[1]]: `${[IGNORE[1], ...FILLER, IGNORE[0], ...OTHER].join('\n')}\n` });
+  assert.equal(one.status, 1);
+  assert.match(one.stdout, /src\/笔记\.ts:14/);
+  assert.doesNotMatch(one.stdout, /my file|z\.ts/);
+});
+
 test('only the project-level skill copies are exempt, not every skills/trust-pyramid directory', () => {
   const { dir, commit, scan } = project();
   writeFiles(dir, {

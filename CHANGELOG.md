@@ -28,6 +28,9 @@ promised more than the gates do.
 - **More skips and mypy forms:** `pytestmark = pytest.mark.skip` and other pytest marks used as a value
   (`skipif`, `xfail`, `marks=...`), `# mypy: ignore_errors` and `disable_error_code` with underscores, and
   either one after another option (`# mypy: strict=False, ignore-errors`).
+- **Moving a suppression within its file is not a new one:** sorting imports or reordering functions was
+  blocked. The suppression must be unchanged (indentation aside) and cover the same code as before, so
+  removing one and adding another, even with the same text, is still blocked. So is a move to another file.
 - **Only `.agents/skills/trust-pyramid/` and `.claude/skills/trust-pyramid/` are exempt** from the
   suppression scan, not every directory that ends in `skills/trust-pyramid/`.
 - **Docs say what the gates do not do:** a "Known bypasses" section in the README, GUIDE, SKILL.md and
