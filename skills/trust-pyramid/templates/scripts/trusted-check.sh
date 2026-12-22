@@ -5,11 +5,17 @@
 # protected path from the base commit before running the checks, so loosening a rule never takes
 # effect in the PR that loosens it. New or stricter rules take effect after they merge.
 #   scripts/trusted-check.sh <base-ref> [command...]     default command: bash scripts/check.sh --all
+# Fails closed: when a protected file cannot be compared or restored, nothing runs and the exit status is 1.
+# What this does not stop: "Known bypasses" in the trust-pyramid skill's references/gates.md.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 base=${1:?usage: scripts/trusted-check.sh <base-ref> [command...]}
 shift
 [[ $# -gt 0 ]] || set -- bash scripts/check.sh --all
+refuse() { echo "✗ trusted-check: $1. Refusing to run untrusted gates." >&2; exit 1; }
+
+# An unknown ref must not look like "the base has no gates yet" (bootstrap, below).
+git rev-parse --verify --quiet "$base^{commit}" >/dev/null || refuse "the base \"$base\" is not a commit in this clone (CI needs fetch-depth: 0)"
 
 # Bootstrap: the change that introduces the gates has no base copy to trust yet. Run its own gate
 # files, say so loudly, and let the result count. From the next change on, the base copy applies.
@@ -35,29 +41,52 @@ changed=()
 while IFS= read -r path; do
   # Only paths that exist on base can be restored; anything else is new and checked by the reviewer.
   if git cat-file -e "$base:${path%/}" 2>/dev/null; then
-    if ! git diff --quiet "$base" -- "$path"; then changed+=("$path"); fi
-    git checkout -q "$base" -- "$path"
+    git diff --quiet "$base" -- "$path"
+    case $? in
+      0) ;;
+      1) changed+=("$path") ;;
+      *) refuse "cannot compare $path with $base" ;;
+    esac
+    git checkout -q "$base" -- "$path" || refuse "cannot restore $path from $base"
   fi
 done <<<"$protected"
 
 # package.json cannot be protected as a whole (it also carries dependency changes), but its
 # "scripts" decide what a check like `npm --prefix web run lint` does. A PR could change
 # "lint": "tsc --noEmit" to "lint": "true". Use the base branch's scripts in every package.json the
-# base has; dependency changes still apply.
-if command -v node >/dev/null 2>&1; then
-  while IFS= read -r pkg; do
-    git cat-file -e "$base:$pkg" 2>/dev/null || continue
-    if git show "$base:$pkg" | node -e '
-      const fs = require("fs");
-      const file = process.argv[1];
-      const base = JSON.parse(fs.readFileSync(0, "utf8"));
-      const head = JSON.parse(fs.readFileSync(file, "utf8"));
-      if (JSON.stringify(base.scripts ?? {}) === JSON.stringify(head.scripts ?? {})) process.exit(1);
-      if (base.scripts === undefined) delete head.scripts; else head.scripts = base.scripts;
-      fs.writeFileSync(file, JSON.stringify(head, null, 2) + "\n");
-    ' "$pkg" 2>/dev/null; then changed+=("$pkg (\"scripts\" only)"); fi
-  done < <(git ls-files -- 'package.json' '**/package.json')
-fi
+# base has; dependency changes still apply. A changed package.json that is not plain JSON stops the run:
+# npm accepts a byte order mark and JSON.parse does not, so skipping the file would run the PR's scripts.
+restore_scripts() {  # restore_scripts <package.json>: exit 0 restored, 10 same scripts, anything else an error
+  git show "$base:$1" | node -e '
+    const fs = require("fs");
+    const file = process.argv[1];
+    const stop = message => { console.error(`${file}: ${message}`); process.exit(2); };
+    const parse = (text, side) => { try { return JSON.parse(text); } catch (error) { return stop(`${side} is not valid JSON: ${error.message}`); } };
+    const text = fs.readFileSync(file, "utf8");
+    if (text.startsWith("\uFEFF")) stop("starts with a byte order mark (BOM); save it as UTF-8 without BOM");
+    const base = parse(fs.readFileSync(0, "utf8").replace(/^\uFEFF/, ""), "the base version");
+    const head = parse(text, "this version");
+    if (JSON.stringify(base.scripts ?? {}) === JSON.stringify(head.scripts ?? {})) process.exit(10);
+    if (base.scripts === undefined) delete head.scripts; else head.scripts = base.scripts;
+    fs.writeFileSync(file, JSON.stringify(head, null, 2) + "\n");
+  ' "$1"
+}
+while IFS= read -r -d '' pkg; do
+  git cat-file -e "$base:$pkg" 2>/dev/null || continue
+  git diff --quiet "$base" -- "$pkg"
+  case $? in
+    0) continue ;;
+    1) ;;
+    *) refuse "cannot compare $pkg with $base" ;;
+  esac
+  command -v node >/dev/null 2>&1 || refuse "$pkg changed and node is not installed, so its \"scripts\" cannot be restored"
+  restore_scripts "$pkg"
+  case $? in
+    0) changed+=("$pkg (\"scripts\" only)") ;;
+    10) ;;
+    *) refuse "cannot restore the \"scripts\" of $pkg" ;;
+  esac
+done < <(git ls-files -z -- 'package.json' '**/package.json')
 
 if (( ${#changed[@]} )); then
   echo "Note: this PR changes protected quality files; they are NOT used for this run (base versions are):"

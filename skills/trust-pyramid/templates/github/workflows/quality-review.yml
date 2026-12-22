@@ -1,6 +1,9 @@
 # Trust Pyramid: AI reviewer once per code diff, plus the review gate (Layer 5). Install only when
 # the reviewer is installed and the API key secret (ANTHROPIC_API_KEY or OPENAI_API_KEY) is set;
-# without the key this workflow fails for the wrong reason. Required status check: review-gate.
+# without the key this workflow fails for the wrong reason.
+# Advisory by default: do NOT make ai-review or review-gate a required status check. After a fix is
+# pushed, the PR is reviewed again and the new reviewed commit already contains the fix, so the gate can
+# reject an honest red -> green proof (references/layer-5-ai-reviewer.md, "Advisory by default").
 name: quality-review
 
 on:
@@ -94,7 +97,7 @@ jobs:
         run: |
           {
             echo "### AI review findings"
-            echo 'Add a disposition for each ID to `quality/review-dispositions.json`.'
+            echo 'Advisory: these do not block the merge. Add a disposition for each ID to `quality/review-dispositions.json`.'
             echo '```'
             node "$RUNNER_TEMP/review-gate.mjs" --list
             echo '```'
@@ -116,6 +119,7 @@ jobs:
       - run: npm ci --prefix web && npm ci --prefix server
       - name: Review gate (base branch's copy)
         env:
+          REVIEW_GATE_MODE: advisory  # report open findings, never block the merge on them
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           if git cat-file -e "$BASE_SHA:scripts/review-gate.mjs" 2>/dev/null; then

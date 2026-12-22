@@ -1,17 +1,23 @@
 ---
 name: trust-pyramid
-description: Set up (or extend) a project-specific quality system where coding agents prove their own work - architecture constraints, custom lint rules with fix-it error messages, runtime verification, an evidence-based AI reviewer, and gates (agent Stop hook, pre-commit, CI, branch protection) that cannot be skipped. Use when starting a new project, when adding agent guardrails to an existing repo, when upgrading an existing Trust Pyramid installation, or when the user wants to stop reviewing AI-written code line by line. Works in Claude Code and Codex.
+description: Set up (or extend) a project-specific quality system where coding agents prove their own work - architecture constraints, custom lint rules with fix-it error messages, runtime verification, an advisory evidence-based AI reviewer, and gates (agent Stop hook, pre-commit, CI, branch protection) that run without asking the agent. Use when starting a new project, when adding agent guardrails to an existing repo, when upgrading an existing Trust Pyramid installation, or when the user keeps correcting the same mistakes in AI-written code. Works in Claude Code and Codex.
 license: MIT
 ---
 
 # Trust Pyramid
 
-Goal: the human stops reading diffs. Agents write code that is correct by default, are stopped by
-deterministic checks when it is not, prove behavior in the running app, and hand the human
-evidence (screenshots, smoke results, red-to-green tests) plus a plain-language summary.
+Goal: the human stops correcting the same mistakes and spends review time where it matters. Agents are
+stopped by deterministic checks when code breaks a known rule, prove behavior in the running app, and
+hand the human evidence (screenshots, smoke results, red-to-green tests) plus a plain-language summary.
 
 The method follows Lauren Tan's talk "All Code Is Slop (Except Mine)" (AI Engineer Code Summit 2026)
-and adds an AI reviewer layer for the early phase when there are few rules and the human cannot spot problems.
+and adds an AI reviewer layer for the early phase when there are few rules.
+
+**Known bypasses - never promise more than this.** The gates stop repeated mistakes and common shortcuts;
+they are not a security boundary and do not replace review. A PR can edit its own workflow file, its code
+runs in the same CI job as the gates, new config files are not restored from the base branch, and local
+gates can be switched off. Before setup ends, tell the user which entries of `references/gates.md`,
+"Known bypasses", apply to their project. Do not tell a user that they can stop reviewing.
 
 ## Core rules (apply to everything you build with this skill)
 
@@ -28,7 +34,7 @@ and adds an AI reviewer layer for the early phase when there are few rules and t
    comments ("too hard to change, patch for now").
 6. **Ratchet.** Lock in what is already clean; rules with many existing violations start on new code
    only and are tracked until the backlog is cleared.
-7. **The checker is never the checked.** Anything that must not be skipped runs outside the agent's
+7. **The checker is not the checked.** Anything that matters runs outside the agent's
    control, and must not trust files the agent can edit: CI runs the base branch's gate files
    (`scripts/trusted-check.sh`), new suppression comments fail, and humans own the gate files.
 8. **Fix the inner loop before automating the outer loop.**
@@ -38,7 +44,7 @@ and adds an AI reviewer layer for the early phase when there are few rules and t
 Benchmarks with frontier models (see the repo's `docs/BENCHMARK.md`) showed that a strong model
 already gets most single tasks right, including races and cross-feature invariants. Per-task AI
 review and repeated Stop-hook loops then add cost (~4x per task) without catching more. What paid off:
-project-specific rules a model cannot know, regression tests, and gates an agent cannot switch off.
+project-specific rules a model cannot know, regression tests, and gates outside the agent's reach.
 So the default is lite.
 
 | Part | lite (default) | full |
@@ -48,7 +54,7 @@ So the default is lite.
 | Runtime verification (Phase 4) | smoke flow in CI; verify CLI available, not required per task | verify CLI + smoke on every user-visible change |
 | Stop hook | fast checks only (`check.sh --fast`), 2 attempts | same |
 | Pre-commit + trusted CI + CODEOWNERS (Phase 5) | yes | yes |
-| AI reviewer (Phase 6) | once per PR in CI, enforced by `review-gate` | also locally after each task |
+| AI reviewer (Phase 6) | once per PR in CI, advisory (`review-gate` reports, does not block) | also locally after each task |
 | Formal methods / UI fuzzing | no | when the plan justifies it |
 
 Recommend **full** when: the coding agent uses a smaller or cheaper model, many agents or people
@@ -146,11 +152,12 @@ Ask whether the Stop hook should be shared with everyone who uses Claude Code on
 holds both `hooks` and `permissions`, and no `claude-settings.json`. Tell the user what the hook
 covers: uncommitted changes only (fast feedback, not a guarantee); pre-commit and CI cover commits.
 
-### Phase 6 - Layer 5: AI reviewer (enforced)
+### Phase 6 - Layer 5: AI reviewer (advisory)
 
 Read `references/layer-5-ai-reviewer.md`. Install the reviewer prompt, the local reviewer agent,
-the CI review job, and `scripts/review-gate.mjs` so every finding needs a machine-checked
-disposition before merge.
+the CI review job, and `scripts/review-gate.mjs` so every finding gets a
+machine-checked disposition. It is advisory: do not make `ai-review` or `review-gate` a required status
+check (the reference says why).
 
 ### Phase 7 - Layer 4: prose
 

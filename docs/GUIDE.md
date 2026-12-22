@@ -6,6 +6,7 @@ Details behind the [README](../README.md). The agent's own instructions are in
 - [Profiles](#profiles)
 - [What gets added to your project](#what-gets-added-to-your-project)
 - [The AI reviewer](#the-ai-reviewer)
+- [Known bypasses](#known-bypasses)
 - [Daily use](#daily-use)
 - [Upgrading](#upgrading)
 - [Cost and limits](#cost-and-limits)
@@ -42,18 +43,31 @@ Postgres, Python/FastAPI, Go, and mobile.
 ## The AI reviewer
 
 A reviewer helps most early on, when there are few rules. It is also easy to skip or to wave away,
-so Trust Pyramid enforces it:
+so CI runs it and asks for an answer to every finding. **It is advisory: it does not block merges.**
 
-1. **It always runs.** CI reviews every pull request. Results are cached by a hash of the code
+1. **It runs in CI.** CI reviews every pull request. Results are cached by a hash of the code
    diff, so it reruns only when code changes.
 2. **Every finding needs an answer** in `quality/review-dispositions.json`, checked by
-   `scripts/review-gate.mjs`:
-   - `confirmed`: the named test must fail on the base commit (at an assertion, not an import
+   `scripts/review-gate.mjs`, which lists open points in the job summary:
+   - `confirmed`: the named test must fail on the reviewed commit (at an assertion, not an import
      error) and pass on the pull request;
    - `rejected`: needs a concrete reason, shown in the pull request;
    - `deferred`: needs a reason and an entry in `quality/rule-candidates.md`.
 3. **Confirmed findings become rules.** Each becomes a lint rule, a test, or a rule candidate; the
-   second time the same mistake appears, it must become a rule.
+   second time the same mistake appears, the agent proposes a rule.
+
+Why advisory: when the author pushes a fix, the pull request is reviewed again, and the new reviewed
+commit already contains the fix. An honest test then passes on both sides and looks unproven. Until the
+gate keeps the commit a finding was first made on, do not make `review-gate` a required status check.
+Details: [layer-5-ai-reviewer.md](../skills/trust-pyramid/references/layer-5-ai-reviewer.md#advisory-by-default).
+
+## Known bypasses
+
+A green check means the checks that ran found nothing; it does not replace reviewing the changes that
+matter. In short: a pull request can edit its own workflow file, its code runs in the same CI job as the
+gates, new config files are not restored from the base branch, local gates can be switched off, and
+reviewer evidence can be hollow. The full list, with what helps against each, is in
+[gates.md](../skills/trust-pyramid/references/gates.md#known-bypasses).
 
 ## Daily use
 
@@ -111,7 +125,8 @@ after a few weeks.
 Known limits:
 
 - **Local gates are feedback, not a guarantee.** The Stop hook and pre-commit can be switched off
-  on a machine. Only CI with branch protection cannot be skipped. On private repositories on
+  on a machine. Only branch protection makes the CI checks mandatory, and even those
+  have [known bypasses](#known-bypasses). On private repositories on
   GitHub Free, branch protection is not available and CI only reports.
 - **The Stop hook is off until you enable it.** Agents cannot write their own hook settings. Run
   `bash scripts/install-agent-hooks.sh` once per clone. Until then, `AGENTS.md` tells the agent to

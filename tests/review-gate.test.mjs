@@ -4,7 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import test from 'node:test';
 import { checkDispositions, extractFindings, findingId } from '../skills/trust-pyramid/templates/scripts/review-gate.mjs';
-import { copyTemplate, tempRepo, writeFiles } from './helpers.mjs';
+import { readFileSync } from 'node:fs';
+import { TEMPLATES, copyTemplate, tempDir, tempRepo, workflowStep, writeFiles } from './helpers.mjs';
 
 // A child `node --test` inherits NODE_TEST_CONTEXT from this runner and then always exits 0.
 const { NODE_TEST_CONTEXT: _ignored, ...cleanEnv } = process.env;
@@ -146,4 +147,66 @@ test('the reviewed commit must be a real ancestor of HEAD, not HEAD itself', () 
   const unrelated = git('rev-parse', 'HEAD').trim();
   git('checkout', '-q', 'main');
   assert.match(runWith(unrelated).stdout, /not an ancestor of HEAD/);
+});
+
+// The CI step of quality-review.yml, with the environment the workflow gives it.
+function runReviewStep(dir, base, env = {}) {
+  const temp = tempDir();
+  const summary = join(temp, 'summary.md');
+  const result = spawnSync('bash', ['-c', workflowStep('quality-review.yml', "Review gate (base branch's copy)")], {
+    cwd: dir, encoding: 'utf8', env: { ...cleanEnv, BASE_SHA: base, RUNNER_TEMP: temp, GITHUB_STEP_SUMMARY: summary, GITHUB_ACTIONS: 'true', ...workflowEnv(), ...env },
+  });
+  return { ...result, summary: result.stdout.includes('## AI review') ? readFileSync(summary, 'utf8') : '' };
+}
+function workflowEnv() {
+  const step = readFileSync(join(TEMPLATES, 'github/workflows/quality-review.yml'), 'utf8').split("name: Review gate (base branch's copy)")[1];
+  const mode = step.match(/^ +REVIEW_GATE_MODE: (\w+)/m)?.[1];
+  return mode ? { REVIEW_GATE_MODE: mode } : {};
+}
+
+test('in CI the review gate is advisory: open findings are shown and do not fail the job', () => {
+  const { dir, git } = tempRepo({ 'src/price.mjs': 'export const price = 1;\n' });
+  copyTemplate('scripts/review-gate.mjs', dir);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'base');
+  const base = git('rev-parse', 'HEAD').trim();
+  writeFiles(dir, { '.ai-review/review.json': JSON.stringify([finding]), 'quality/review-dispositions.json': '{"findings":{}}' });
+  const result = runReviewStep(dir, base);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.summary, /advisory: does not block the merge/);
+  assert.match(result.summary, /Open points \(advisory\)[^]*no disposition for "Discount can make the price negative"/);
+  assert.match(result.stdout, /::warning title=AI review \(advisory\)::1 open point/);
+
+  // The same findings still block when a project chooses to, and when the script is run by hand.
+  assert.equal(runReviewStep(dir, base, { REVIEW_GATE_MODE: 'block' }).status, 1);
+  const { REVIEW_GATE_MODE: _unset, ...plain } = cleanEnv;
+  assert.equal(spawnSync('node', ['scripts/review-gate.mjs'], { cwd: dir, encoding: 'utf8', env: plain }).status, 1);
+  // Not findings: a typo in the mode, or no review at all.
+  assert.equal(runReviewStep(dir, base, { REVIEW_GATE_MODE: 'advisry' }).status, 1);
+  git('rm', '-q', '-r', '--cached', '--ignore-unmatch', '.ai-review');
+  writeFiles(dir, { '.ai-review/review.json': 'the model timed out' });
+  assert.notEqual(runReviewStep(dir, base).status, 0);
+});
+
+test('an honest fix that CI reviewed again does not block the merge', () => {
+  const { dir, git } = tempRepo({ 'src/price.mjs': 'export const price = (base, discount) => base - discount;\n' });
+  copyTemplate('scripts/review-gate.mjs', dir);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'base');
+  const base = git('rev-parse', 'HEAD').trim();
+  git('checkout', '-q', '-b', 'pr');
+  writeFiles(dir, {
+    'src/price.mjs': 'export const price = (base, discount) => Math.max(0, base - discount);\n',
+    'test/price.test.mjs': "import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { price } from '../src/price.mjs';\ntest('price', () => { assert.equal(price(5, 10), 0); });\n",
+    'quality/review-dispositions.json': JSON.stringify({ findings: { [findingId(finding)]: { status: 'confirmed', testFiles: ['test/price.test.mjs'], testCommand: 'node --test test/price.test.mjs' } } }),
+  });
+  git('add', '-A');
+  git('commit', '-q', '-m', 'fix, test and disposition');
+  const fixed = git('rev-parse', 'HEAD').trim();
+  git('checkout', '-q', 'main');
+  git('merge', '-q', '--no-ff', '-m', 'the merge commit CI checks out', 'pr');
+  writeFiles(dir, { '.ai-review/review.json': JSON.stringify({ reviewed_sha: fixed, findings: [finding] }) });
+  const result = runReviewStep(dir, base);
+  assert.match(result.summary, /PASSES on/, 'the known flaw: the red side already has the fix');
+  assert.equal(result.status, 0, result.stdout + result.stderr);
 });

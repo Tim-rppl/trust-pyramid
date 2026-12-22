@@ -1,4 +1,4 @@
-# Layer 5 - The AI reviewer (enforced, evidence-based)
+# Layer 5 - The AI reviewer (advisory, evidence-based)
 
 Early on there are few rules and the human may not be able to spot problems. An AI reviewer finds
 candidates; **evidence, not the reviewer's opinion, decides**; confirmed problems become rules.
@@ -7,15 +7,33 @@ candidates; **evidence, not the reviewer's opinion, decides**; confirmed problem
 profile only) found nothing extra with a frontier model in benchmarks and added cost; it is worth it
 with smaller models or high-risk code.
 
+## Advisory by default
+
+The CI job `review-gate` sets `REVIEW_GATE_MODE=advisory`: it lists findings without a valid answer in
+the job summary and as a warning, and does not fail. **Do not make `ai-review` or `review-gate` a
+required status check.** The reason is a flaw in the CI flow, not in the idea:
+
+1. The reviewer looks at commit A and finds a bug; `reviewed_sha` is A.
+2. The author pushes the fix, the test and the disposition as commit B.
+3. The code changed, so CI reviews again and `reviewed_sha` becomes B, which already contains the fix.
+4. If the finding is reported again, its test passes on B, and the gate says it proves nothing. If it is
+   not reported again, nothing checks the proof at all.
+
+Blocking on this rejects honest fixes. The gate would have to keep the commit on which a finding was
+first made; until it does, treat the result as something to read. Run locally with the original
+`reviewed_sha`, the proof works as described below, and the script exits 1 on open points.
+
+A missing or unreadable review still fails the job, because then no review took place.
+
 ## Two ways a reviewer layer gets skipped, and the fix for each
 
 | Failure | Fix |
 |---|---|
-| The reviewer never runs (agent forgets or decides it is unnecessary) | Run it in CI on every PR and make `review-gate` a required status check. The checked agent does not trigger it. |
-| It runs, but findings are waved away ("can't prove it, just a suggestion") | `review-gate` requires a disposition for every finding and machine-checks confirmed ones: the named test must fail on the base commit and pass on the PR head. Rejections need a reason and are shown to the human. |
+| The reviewer never runs (agent forgets or decides it is unnecessary) | Run it in CI on every PR. The checked agent does not trigger it. |
+| It runs, but findings are waved away ("can't prove it, just a suggestion") | `review-gate` asks for a disposition for every finding, reports the ones without, and machine-checks confirmed ones: the named test must fail on the base commit and pass on the PR head. Rejections need a reason and are shown to the human. |
 
-Forcing the reviewer to run does not make it right. It guarantees that every change was looked at
-and every finding was accounted for. Its long-term value is the rules it produces.
+Running the reviewer on every PR does not make it right, and it can miss things. It means every change was
+looked at and open findings are visible. Its long-term value is the rules it produces.
 
 ## Files
 
@@ -70,7 +88,7 @@ Codex has no project subagent file in this setup; run the reviewer locally with 
 Finding IDs are computed by `review-gate.mjs` from `file` + `summary` and printed in its output and
 in the PR comment.
 
-`review-gate.mjs` fails when:
+`review-gate.mjs` reports an open point (exit 1 when run directly, a warning in CI) when:
 - a finding has no disposition;
 - a rejection or deferral has a reason shorter than 20 characters;
 - a deferred finding's ID does not appear in `quality/rule-candidates.md` (deferred means tracked,
@@ -131,5 +149,5 @@ screenshots), and the rule/test added. For each rejection: the reason, so the hu
 
 - The reviewer reads untrusted PR content: keep its tools read-only, never give it write tokens,
   and do not interpolate PR titles/bodies into shell commands.
-- Secrets are unavailable to workflows from forks; the review job skips and `review-gate` fails
-  closed with a clear message until a maintainer runs it.
+- Secrets are unavailable to workflows from forks; the review job cannot run, so there is
+  no review until a maintainer runs it.

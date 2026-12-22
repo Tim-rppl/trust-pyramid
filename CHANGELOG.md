@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+Fixes from an independent review. Some gates let changes through without checking them, and the docs
+promised more than the gates do.
+
+- **The AI review gate is advisory:** `quality-review.yml` sets `REVIEW_GATE_MODE=advisory`, so open
+  findings are reported and do not block. In CI a pushed fix moves the reviewed commit, and an honest
+  red -> green proof was then rejected. `node scripts/review-gate.mjs` run directly still exits 1.
+- **File names in any language reach their checks:** `check.sh` reads paths NUL-separated and compares
+  prefixes literally. A name with non-ASCII characters or quotes matched no prefix, so pre-commit and the
+  Stop hook skipped its checks.
+- **Gates fail closed:** `trusted-check.sh` stops on an unknown base ref (it was treated as the bootstrap
+  PR), on a failed compare or restore, and on a changed `package.json` it cannot parse (a byte order mark
+  kept the PR's own `scripts`). `no-suppressions.sh` stops when git cannot produce the diff.
+- **Suppressions are compared with the merge base,** so one that the base branch removed later is not
+  blamed on the PR, and with `--text`, so a `-diff` attribute in `.gitattributes` does not hide lines.
+- **More suppression forms:** `biome-ignore` (the list had `biome-disable`, which does not exist),
+  `/* eslint rule: "off" */`, `deno-lint-ignore`, `# ruff: noqa`, `# flake8: noqa`, `# pyright: ignore`,
+  `# mypy: ignore-errors`, `#[allow(...)]`, `v8 ignore`, and `# NOQA` in any case.
+- **Only `.agents/skills/trust-pyramid/` and `.claude/skills/trust-pyramid/` are exempt** from the
+  suppression scan, not every directory that ends in `skills/trust-pyramid/`.
+- **Docs say what the gates do not do:** a "Known bypasses" section in the README, GUIDE, SKILL.md and
+  gates.md; claims that checks cannot be skipped or that review can stop are gone.
 - **A project-level copy of the skill no longer trips `no-suppressions.sh`:** with the skill in the
   project (`.agents/skills/trust-pyramid/`, `.claude/skills/trust-pyramid/`), its docs and its template
   copy of the script were read as new suppressions, so adding or upgrading the skill failed the
@@ -10,7 +31,15 @@
 
 ### Upgrade notes
 
-- `scripts/no-suppressions.sh` changes; the upgrade replaces or merges it.
+- `scripts/no-suppressions.sh`, `scripts/check.sh`, `scripts/trusted-check.sh`,
+  `scripts/review-gate.mjs`, `quality.yml` and `quality-review.yml` change; the upgrade replaces or merges them.
+- **Remove `ai-review` and `review-gate` from the required status checks** in branch protection.
+- `CHECKS` and `SETUP` prefixes were regular expressions by accident and are literal now. `web/` works as
+  before; replace something like `(web|api)/` with two prefixes: `web/ api/`.
+- CI needs the full history (`fetch-depth: 0`, as in the templates); without a merge base the check fails.
+- The newly detected suppression forms apply to lines added from now on, not to existing ones. Rust's
+  `#[allow(...)]` is one of them: approve intended ones in `quality/allowed-suppressions.txt`.
+- A changed `package.json` with a byte order mark now fails CI: save it as UTF-8 without BOM.
 
 ## 0.5.0 - 2026-11-22
 

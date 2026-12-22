@@ -2,7 +2,7 @@
 
 # Trust Pyramid
 
-**Make your coding agent prove its work, so you don't have to review every line.**
+**Make your coding agent prove its work, and stop correcting the same mistake twice.**
 
 [![CI](https://github.com/Tim-rppl/trust-pyramid/actions/workflows/ci.yml/badge.svg)](https://github.com/Tim-rppl/trust-pyramid/actions/workflows/ci.yml)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
@@ -31,7 +31,7 @@ belongs in the codebase, an API, or an executable check, not in another line of 
 
 The project also draws on OpenAI's [*Harness engineering*](https://openai.com/index/harness-engineering/)
 and a production study of agents fixing test failures at scale
-([Maddila et al., 2025](https://arxiv.org/abs/2507.18755)). Trust Pyramid adds an enforced AI
+([Maddila et al., 2025](https://arxiv.org/abs/2507.18755)). Trust Pyramid adds an AI
 reviewer layer and packages the method as an installable skill. It is an independent project, not
 affiliated with Lauren Tan, SpaceXSI or Cursor.
 
@@ -41,9 +41,10 @@ affiliated with Lauren Tan, SpaceXSI or Cursor.
   so it stays fixed for every agent and every person.
 - **Error messages say how to fix the problem.** The agent repairs its own code from the lint output.
 - **Checks run without asking the agent.** They run when the agent stops, on commit, and in CI. CI
-  uses the base branch's rules, so a pull request cannot loosen the rules it is checked by.
-- **The AI reviewer needs proof.** A finding counts only with a test that fails before the fix and
-  passes after it.
+  uses the base branch's rules, so editing a lint rule or a check in a pull request does not loosen the
+  rules it is checked by. This is not a security boundary: see [known bypasses](#known-bypasses).
+- **The AI reviewer asks for proof.** A finding is confirmed by a test that fails before the fix and
+  passes after it. The reviewer advises; it does not block merges.
 - **Light by default.** Most checks are ordinary scripts and use no model tokens.
 
 ## Install
@@ -169,7 +170,7 @@ flowchart LR
 
 The checks are ordinary scripts: lint rules, type checks, tests, and a short test run in the real
 app. They cost nothing and give the same answer every time. On pull requests an AI reviewer also
-looks for what the scripts do not cover yet; a problem it reports counts only when a test proves it. Rule changes reach `main` through a pull request you approve ([what to expect](#what-to-expect)).
+looks for what the scripts do not cover yet and asks for a test that proves each problem; its findings are advisory. Rule changes reach `main` through a pull request you approve ([what to expect](#what-to-expect)).
 
 The same checks run at three points, and once more by you:
 
@@ -177,13 +178,34 @@ The same checks run at three points, and once more by you:
 |---|---|---|
 | Stop hook | every time the agent says it is done | only if someone turns it off on their machine |
 | pre-commit | every commit | only with `git commit --no-verify` |
-| CI | every pull request, using the rules from `main`, so a pull request cannot loosen them | no, once branch protection is on |
+| CI | every pull request, using the rules from `main` | with branch protection, not by accident; on purpose, yes ([known bypasses](#known-bypasses)) |
 | You | before merging | your call |
+
+## Known bypasses
+
+A green check means the checks that ran found nothing. It does not mean the code is right, and it does
+not replace reading the changes that matter. The gates stop repeated mistakes and common shortcuts;
+they do not stop someone, or an agent, determined to get around them:
+
+- **The workflow file comes from the pull request.** A pull request that edits `.github/workflows/`
+  can replace the checks. Teams can require code-owner review for that; a single maintainer has no
+  enforced protection, so look at every change under `.github/`.
+- **The pull request's code runs next to the gates.** Its tests and install scripts run in the same CI
+  job and can change the gate scripts there.
+- **New config files are not restored.** Only files that exist on `main` and are listed in
+  `quality/protected-paths.txt` are. A new `.npmrc` or `ruff.toml`, for example, can change what a check does.
+- **Local gates can be switched off,** and pre-commit checks the files on disk, not the staged version.
+- **Reviewer evidence can be hollow.** The reviewer gate cannot tell whether a test is meaningful.
+
+The full list is in [gates.md](skills/trust-pyramid/references/gates.md#known-bypasses).
 
 ## Should you use it?
 
 **It pays off** for long-lived repositories, projects with rules a model cannot know, smaller or
-cheaper models, many contributors, and owners who cannot review code themselves.
+cheaper models, and many contributors.
+
+**It does not replace review.** If nobody on the project can judge the code, passing gates do not change
+that: get a review for anything that handles money, permissions or personal data.
 
 **It probably doesn't** for prototypes, throwaway code, or a frontier model making small changes
 you can check yourself. In our benchmark, Claude Opus 5.5 with no tooling already handled the
@@ -209,8 +231,8 @@ in code and gates that run on their own.
 **Does it work on existing projects?** Yes. It locks in what is already clean; noisy rules start on
 new code only, with the backlog recorded.
 
-**Do I need GitHub?** The local gates work anywhere. The gate that cannot be skipped needs CI with
-branch protection; the templates target GitHub Actions.
+**Do I need GitHub?** The local gates work anywhere. Making checks mandatory before a merge needs
+CI with branch protection; the templates target GitHub Actions.
 
 ## Related
 
