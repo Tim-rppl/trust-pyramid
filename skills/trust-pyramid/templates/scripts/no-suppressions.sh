@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Fails when a change ADDS a comment that switches a check off (lint-disable, ts-ignore, noqa, ...),
 # or, in test files, a skipped or focused test (it.skip, test.only, @pytest.mark.skip, t.Skip, ...).
-# Existing suppressions are left alone (ratchet); new ones need an entry in
-# quality/allowed-suppressions.txt, which is a protected file (code-owner approval).
+# Existing suppressions are left alone (ratchet), also when they move within their file together with
+# the code they cover (drop_moved below); new ones need an entry in quality/allowed-suppressions.txt,
+# which is a protected file (code-owner approval).
 #   scripts/no-suppressions.sh            working tree vs HEAD (local gates)
 #   scripts/no-suppressions.sh <base>     what this branch added since it left <base>, plus the working
 #                                         tree (CI; needs the full history: fetch-depth 0)
@@ -102,6 +103,102 @@ scan() {  # scan <line pattern> <file pattern or empty>
 }
 hits=$(scan "$PATTERN" "") || fail "cannot read the diff"
 skips=$(scan "$SKIP_PATTERN" "$TEST_FILE") || fail "cannot read the diff"
+
+# Moved, not new: the same file had the same suppression on the same code before. Text and number alone
+# are not enough: "delete one @ts-ignore, add one somewhere else" keeps both. So the code it covers must
+# be the same too, and be found only once in the old and in the new version of the file (else it is
+# unclear which one moved). Indentation is ignored. Any doubt means new.
+#   comment above the code   the lines from the comment to the code; the code has 12+ letters or digits
+#   comment after the code   the whole line; the code has 12+ letters or digits
+#   it.skip('name', ...)     the whole line
+#   @pytest.mark.skip ...    the lines from the decorator to the def or class; its name (not its parameters)
+#   /* eslint-disable */     the whole line, once per file, no -enable, and no code from above it is now below
+#   # mypy: / ruff: noqa     covers the whole file wherever it is: the whole line, once per file
+# Everything else (another file, runtime skips such as t.skip(), pytestmark, @ts-nocheck) is new.
+drop_moved() {  # drop_moved <hits>: prints the hits that did not just move
+  [[ -n "$1" ]] || return 0
+  { printf '%s\n' "$1"; echo; patch -U1000000 "$from" -- . "${excludes[@]}"; } | LC_ALL=C awk '
+    function trim(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
+    function size(s) { gsub(/[^A-Za-z0-9]/, "", s); return length(s) }
+    function unquote(s) { sub(/\t$/, "", s); if (s ~ /^".*"$/) s = substr(s, 2, length(s) - 2); return s }
+    function is_comment(s) { return s == "" || s ~ /^(\/\/|\/[*]|[*]|#|[{]\/[*])/ }
+    # The line without a comment that switches a check off, and without .skip: what is left is the code.
+    function code(s) {
+      sub(/[[:space:]]*(\/\/|\/[*]|#)[^"`\047]*((eslint|oxlint)-disable-line|[Nn][Oo][Qq][Aa]|type:[[:space:]]*ignore|pyright:[[:space:]]*ignore|pylint:[[:space:]]*disable|nolint|NOLINT).*$/, "", s)
+      if (s ~ TITLED) sub(/[.](skip|only|todo)/, "", s)
+      return s
+    }
+    function definition(s) { return match(s, /^(async[[:space:]]+)?(def|class)[[:space:]]+[A-Za-z0-9_]+/) ? substr(s, 1, RLENGTH) : "" }
+    function once(s) { return seen["old", s] == 1 && seen["new", s] == 1 }
+    function once_code(s) { return codes["old", s] == 1 && codes["new", s] == 1 }
+    # The lines from number i to the code they are about; sets target. "" when there is none.
+    function block(side, i, decorator,   text, n, s) {
+      target = ""
+      for (n = i; n <= total[side] && n < i + 40; n++) {
+        s = line[side, n]
+        if (decorator && definition(s) != "") { target = definition(s); return text "\n" target }
+        text = text "\n" s
+        if (!decorator && n > i && !is_comment(s)) { target = code(s); return text }
+      }
+      return ""
+    }
+    function same_block(i, decorator,   text, n) {
+      text = block("new", i, decorator)
+      if (text == "") return 0
+      if (decorator ? !(names["old", target] == 1 && names["new", target] == 1) : (size(target) < 12 || !once_code(target))) return 0
+      for (n = 1; n <= total["old"]; n++) if (line["old", n] == line["new", i] && block("old", n, decorator) == text) return 1
+      return 0
+    }
+    function same_range(i,   n, o, s, side, before, after, anchor) {
+      if (!once(line["new", i]) || enabled) return 0
+      for (o = 1; line["old", o] != line["new", i]; o++) ;
+      for (n = 1; n <= total["old"]; n++) if (n != o) { if (n < o) before["old", line["old", n]]++; else after["old", line["old", n]]++ }
+      for (n = 1; n <= total["new"]; n++) if (n != i) { if (n < i) before["new", line["new", n]]++; else after["new", line["new", n]]++ }
+      for (n = i + 1; n <= total["new"]; n++) {
+        s = line["new", n]
+        if (is_comment(s) || !size(s)) continue
+        if (!anchor) { if (!after["old", s]) return 0; anchor = 1 }
+        if (after["new", s] > after["old", s] && before["new", s] < before["old", s]) return 0
+      }
+      return 1
+    }
+    function moved(i,   s) {
+      s = line["new", i]
+      if (s ~ /^@(pytest[.]mark|unittest)[.]/) return same_block(i, 1)
+      if (s ~ /(eslint|oxlint)-disable($|[^-A-Za-z])/) return same_range(i)
+      if (s ~ /^[^A-Za-z0-9]*((eslint|oxlint)-disable-next-line|@ts-(ignore|expect-error)|(biome|deno-lint)-ignore)([^-A-Za-z]|$)/) return same_block(i, 0)
+      if (s ~ /^#[[:space:]]*((ruff|flake8)[[:space:]]*:[[:space:]]*[Nn][Oo][Qq][Aa]|mypy:)/ || s ~ /^\/[*][[:space:]]*eslint[[:space:]]/) return once(s)
+      if (s ~ TITLED || code(s) != s) return size(code(s)) >= (s ~ TITLED ? 1 : 12) && once(s) && once_code(code(s))
+      return 0
+    }
+    function add(side, s) {
+      s = trim(s); line[side, ++total[side]] = s; seen[side, s]++; codes[side, code(s)]++
+      if (definition(s) != "") names[side, definition(s)]++
+      if (s ~ /(eslint|oxlint)-enable/) enabled = 1
+    }
+    function finish(   n) {
+      for (n in found) if (moved(found[n])) gone[n] = 1
+      split("", line); split("", total); split("", seen); split("", codes); split("", names); split("", found)
+      enabled = 0; left_old = left_new = 0
+    }
+    BEGIN { TITLED = "^(it|test|describe|suite|bench)[.](skip|only|todo)[(][\"\047`]" }
+    !reading && $0 == "" { reading = 1; next }
+    !reading { hits[++count] = $0; wanted[$0] = count; next }
+    (left_old > 0 || left_new > 0) && /^[-+ ]/ {
+      text = substr($0, 2)
+      if (/^[- ]/) { left_old--; add("old", text) }
+      if (/^[+ ]/) { left_new--; add("new", text); key = file ":" total["new"] ": " text; if (key in wanted) found[wanted[key]] = total["new"] }
+      next
+    }
+    /^diff --git / { finish(); next }
+    /^\+\+\+ / { file = substr(unquote(substr($0, 5)), 3); next }
+    /^@@ / { left_old = lines($2); left_new = lines($3) }
+    function lines(s) { return s ~ /,/ ? substr(s, index(s, ",") + 1) + 0 : 1 }
+    END { finish(); for (n = 1; n <= count; n++) if (!(n in gone)) print hits[n] }
+  '
+}
+hits=$(drop_moved "$hits") || fail "cannot compare with the old version of the files"
+skips=$(drop_moved "$skips") || fail "cannot compare with the old version of the files"
 
 if [[ -f "$allowed" ]] && grep -qvE '^\s*(#|$)' "$allowed"; then
   hits=$(grep -vFf <(grep -vE '^\s*(#|$)' "$allowed") <<<"$hits" || true)
