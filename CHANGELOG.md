@@ -19,6 +19,15 @@ promised more than the gates do.
 - **More suppression forms:** `biome-ignore` (the list had `biome-disable`, which does not exist),
   `/* eslint rule: "off" */`, `deno-lint-ignore`, `# ruff: noqa`, `# flake8: noqa`, `# pyright: ignore`,
   `# mypy: ignore-errors`, `#[allow(...)]`, `v8 ignore`, and `# NOQA` in any case.
+- **A disposition in the wrong format no longer crashes the review gate:** `confirmed` without `testFiles`,
+  a folder in `testFiles`, or a `review-dispositions.json` that is not valid JSON is now an open point with
+  a readable message. Advisory mode shows the findings and exits 0; block mode exits 1.
+- **A review file committed in the PR is not the review:** `quality-review.yml` removes
+  `.ai-review/review.json` before the reviewer runs, and fails when the reviewer wrote nothing. A committed
+  `[]` was reported as "No findings".
+- **More skips and mypy forms:** `pytestmark = pytest.mark.skip` and other pytest marks used as a value
+  (`skipif`, `xfail`, `marks=...`), `# mypy: ignore_errors` and `disable_error_code` with underscores, and
+  either one after another option (`# mypy: strict=False, ignore-errors`).
 - **Only `.agents/skills/trust-pyramid/` and `.claude/skills/trust-pyramid/` are exempt** from the
   suppression scan, not every directory that ends in `skills/trust-pyramid/`.
 - **Docs say what the gates do not do:** a "Known bypasses" section in the README, GUIDE, SKILL.md and

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import test from 'node:test';
-import { checkDispositions, extractFindings, findingId } from '../skills/trust-pyramid/templates/scripts/review-gate.mjs';
-import { readFileSync } from 'node:fs';
+import { checkDispositions, extractFindings, findingId, readDispositions } from '../skills/trust-pyramid/templates/scripts/review-gate.mjs';
+import { existsSync, readFileSync } from 'node:fs';
 import { TEMPLATES, copyTemplate, tempDir, tempRepo, workflowStep, writeFiles } from './helpers.mjs';
 
 // A child `node --test` inherits NODE_TEST_CONTEXT from this runner and then always exits 0.
@@ -209,4 +209,84 @@ test('an honest fix that CI reviewed again does not block the merge', () => {
   const result = runReviewStep(dir, base);
   assert.match(result.summary, /PASSES on/, 'the known flaw: the red side already has the fix');
   assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
+test('a disposition in the wrong format is a readable open point, not a crash', () => {
+  const id = findingId(finding);
+  const { dir, git } = tempRepo({ 'src/price.mjs': 'export const price = 1;\n' });
+  copyTemplate('scripts/review-gate.mjs', dir);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'base');
+  const base = git('rev-parse', 'HEAD').trim();
+  git('commit', '-q', '--allow-empty', '-m', 'pr');
+  const review = JSON.stringify({ reviewed_sha: base, findings: [finding] });
+  const one = disposition => JSON.stringify({ findings: { [id]: disposition } });
+  const cases = [
+    ['no testFiles', one({ status: 'confirmed' }), /need testFiles \(non-empty array of file paths\) and testCommand/],
+    ['testFiles is a string', one({ status: 'confirmed', testFiles: 'a.test.mjs', testCommand: 'true' }), /need testFiles/],
+    ['testFiles holds a number', one({ status: 'confirmed', testFiles: [1], testCommand: 'true' }), /need testFiles/],
+    ['testFiles holds a folder', one({ status: 'confirmed', testFiles: ['src'], testCommand: 'false' }), /src in testFiles is not a file/],
+    ['no testCommand', one({ status: 'confirmed', testFiles: ['a.test.mjs'] }), /and testCommand/],
+    ['rejected without a reason', one({ status: 'rejected' }), /rejection needs a concrete reason/],
+    ['null', one(null), /no disposition for/],
+    ['a string', one('confirmed'), /status must be/],
+    ['broken JSON', '{"findings": {', /review-dispositions\.json cannot be read as JSON/],
+    ['top level null', 'null', /review-dispositions\.json must look like/],
+    ['findings is a list', '{"findings": []}', /review-dispositions\.json must look like/],
+  ];
+  for (const [name, text, message] of cases) {
+    writeFiles(dir, { '.ai-review/review.json': review, 'quality/review-dispositions.json': text });
+    const advisory = runReviewStep(dir, base);
+    assert.equal(advisory.status, 0, `${name}: ${advisory.stdout}${advisory.stderr}`);
+    assert.match(advisory.summary, /Discount can make the price negative \(src\/price\.mjs:1\)/, `${name}: the finding is shown`);
+    assert.match(advisory.summary.split('### Open points (advisory)')[1] ?? '', message, name);
+    assert.doesNotMatch(advisory.summary + advisory.stderr, /TypeError|undefined|Gate passed/, name);
+    const block = runReviewStep(dir, base, { REVIEW_GATE_MODE: 'block' });
+    assert.equal(block.status, 1, `${name}: block mode still fails`);
+    assert.match(block.summary, message, name);
+  }
+  // Harmless: a correct rejection, and no dispositions file at all when there is nothing to dispose of.
+  writeFiles(dir, { 'quality/review-dispositions.json': one({ status: 'rejected', reason: 'Prices are clamped by the caller in src/cart.mjs:12.' }) });
+  assert.match(runReviewStep(dir, base, { REVIEW_GATE_MODE: 'block' }).summary, /Gate passed/);
+  assert.deepEqual(readDispositions(join(dir, 'missing.json')), { dispositions: {}, problems: [] });
+});
+
+// The ai-review job from the PR's checkout to the recorded review. reviewer: what the model step writes, or null.
+function runAiReviewJob({ committed, reviewer }) {
+  const { dir, git } = tempRepo(committed === undefined ? {} : { '.ai-review/review.json': committed });
+  copyTemplate('scripts/review-gate.mjs', dir);
+  const step = name => spawnSync('bash', ['-e', '-c', workflowStep('quality-review.yml', name)
+    .replaceAll('${{ runner.temp }}/review-gate.mjs', './scripts/review-gate.mjs')], {
+    cwd: dir, encoding: 'utf8', env: { ...cleanEnv, HEAD_SHA: git('rev-parse', 'HEAD').trim() },
+  });
+  const removed = step('Remove a review file that came with the PR');
+  assert.equal(removed.status, 0, removed.stderr);
+  const file = '.ai-review/review.json';
+  assert.equal(existsSync(join(dir, file)), false);
+  if (reviewer !== null) writeFiles(dir, { [file]: reviewer });
+  const recorded = step('Record the reviewed commit');
+  return { ...recorded, review: recorded.status === 0 ? JSON.parse(readFileSync(join(dir, file), 'utf8')) : null };
+}
+
+test('a review.json committed in the PR is never taken as the review', () => {
+  for (const committed of [undefined, '[]', JSON.stringify({ reviewed_sha: 'x', findings: [] })]) {
+    const silent = runAiReviewJob({ committed, reviewer: null });
+    assert.equal(silent.status, 1, `committed ${committed}: no review must fail`);
+    assert.match(silent.stdout, /::error title=No AI review::The reviewer wrote no/);
+    assert.equal(runAiReviewJob({ committed, reviewer: '' }).status, 1, 'an empty file is no review');
+    // Harmless: a reviewer that really answers, with findings or with none.
+    assert.deepEqual(runAiReviewJob({ committed, reviewer: JSON.stringify([finding]) }).review.findings, [finding]);
+    const none = runAiReviewJob({ committed, reviewer: '[]' });
+    assert.equal(none.status, 0, none.stdout + none.stderr);
+    assert.deepEqual(none.review.findings, []);
+    assert.match(none.review.reviewed_sha, /^[0-9a-f]{40}$/);
+  }
+});
+
+test('both review jobs drop the committed review before the cache, the reviewer or the artifact writes one', () => {
+  const workflow = readFileSync(join(TEMPLATES, 'github/workflows/quality-review.yml'), 'utf8');
+  const [aiReview, gate] = workflow.split(/^  review-gate:$/m);
+  const order = (text, ...parts) => { const at = parts.map(part => text.indexOf(part)); assert.ok(at.every((value, index) => value >= 0 && (index === 0 || value > at[index - 1])), parts.join(' -> ')); };
+  order(aiReview, 'actions/checkout@', 'rm -f .ai-review/review.json', 'actions/cache@', 'anthropics/claude-code-action@', 'name: Record the reviewed commit');
+  order(gate, 'actions/checkout@', 'rm -f .ai-review/review.json', 'actions/download-artifact@', 'name: Review gate');
 });

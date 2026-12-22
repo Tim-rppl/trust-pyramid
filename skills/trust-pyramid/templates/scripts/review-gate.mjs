@@ -16,11 +16,12 @@
 //                                [--summary review-summary.md] [--no-evidence] [--list]
 // REVIEW_GATE_MODE=advisory reports open findings and exits 0; "block" (the default when this script is
 // run directly) exits 1. The CI workflow sets advisory: a fix pushed to the PR is reviewed again, the
-// new reviewed_sha already contains the fix, and the red side of an honest proof is gone. A missing or
-// unreadable review, or an unknown mode, exits 1 in both modes: that is not a finding.
+// new reviewed_sha already contains the fix, and the red side of an honest proof is gone. A disposition
+// in the wrong format is an open point like any other. A missing or unreadable review, or an unknown
+// mode, exits 1 in both modes: that is not a finding.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,6 +85,19 @@ function run(command, cwd, timeoutSeconds) {
   return { code: result.status ?? 1, output: `${result.stdout ?? ''}${result.stderr ?? ''}`.slice(-2000) };
 }
 
+const isText = value => typeof value === 'string' && value.trim() !== '';
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** Never throws: a file in the wrong format leaves every finding without a disposition, and says why. */
+export function readDispositions(file) {
+  if (!existsSync(file)) return { dispositions: {}, problems: [] };
+  const unusable = why => ({ dispositions: {}, problems: [`${file} ${why}, so none of its dispositions count`] });
+  let value;
+  try { value = JSON.parse(readFileSync(file, 'utf8')); } catch (error) { return unusable(`cannot be read as JSON (${error.message})`); }
+  if (!isObject(value) || !isObject(value.findings ?? {})) return unusable('must look like {"findings": {"<id>": {"status": ...}}}');
+  return { dispositions: value.findings ?? {}, problems: [] };
+}
+
 export function checkDispositions(findings, dispositions, candidatesText = '') {
   const problems = [];
   for (const finding of findings) {
@@ -93,8 +107,8 @@ export function checkDispositions(findings, dispositions, candidatesText = '') {
     if (disposition.status === 'rejected') {
       if (String(disposition.reason ?? '').trim().length < MIN_REASON_LENGTH) problems.push(`${id}: rejection needs a concrete reason (at least ${MIN_REASON_LENGTH} characters)`);
     } else if (disposition.status === 'confirmed') {
-      if (!Array.isArray(disposition.testFiles) || disposition.testFiles.length === 0 || typeof disposition.testCommand !== 'string' || !disposition.testCommand.trim()) {
-        problems.push(`${id}: confirmed findings need testFiles (non-empty array) and testCommand`);
+      if (!Array.isArray(disposition.testFiles) || disposition.testFiles.length === 0 || !disposition.testFiles.every(isText) || !isText(disposition.testCommand)) {
+        problems.push(`${id}: confirmed findings need testFiles (non-empty array of file paths) and testCommand (a string)`);
       }
     } else if (disposition.status === 'deferred') {
       if (String(disposition.reason ?? '').trim().length < MIN_REASON_LENGTH) problems.push(`${id}: deferral needs a concrete reason (at least ${MIN_REASON_LENGTH} characters)`);
@@ -136,6 +150,7 @@ function proveRedToGreen(findings, dispositions, options, config) {
     for (const { id, disposition } of confirmed) {
       for (const file of disposition.testFiles) {
         if (!existsSync(file)) { problems.push(`${id}: test file ${file} does not exist on head`); continue; }
+        if (!statSync(file).isFile()) { problems.push(`${id}: ${file} in testFiles is not a file; list the test files themselves`); continue; }
         mkdirSync(dirname(join(baseDir, file)), { recursive: true });
         cpSync(file, join(baseDir, file));
       }
@@ -161,8 +176,8 @@ function summarize(findings, dispositions, problems, advisory) {
     const status = disposition?.status ?? 'MISSING';
     lines.push(`- \`${id}\` **${status}** - ${finding.summary} (${finding.file}:${finding.line ?? '?'})`);
     if (finding.failure_scenario) lines.push(`  - scenario: ${finding.failure_scenario}`);
-    if (status === 'rejected' || status === 'deferred') lines.push(`  - reason: ${disposition.reason}`);
-    if (status === 'confirmed') lines.push(`  - evidence: ${disposition.testFiles.join(', ')}`);
+    if (status === 'rejected' || status === 'deferred') lines.push(`  - reason: ${disposition.reason ?? '(none given)'}`);
+    if (status === 'confirmed') lines.push(`  - evidence: ${[disposition.testFiles ?? '(none given)'].flat().join(', ')}`);
   }
   const heading = advisory ? '### Open points (advisory)' : '### Gate failed';
   lines.push('', problems.length ? `${heading}\n${problems.map(problem => `- ${problem}`).join('\n')}` : '### Gate passed');
@@ -191,10 +206,10 @@ export function main(argv = process.argv.slice(2)) {
     for (const finding of findings) console.log(`${findingId(finding)}  ${finding.file}:${finding.line ?? '?'}  ${finding.summary}`);
     return 0;
   }
-  const dispositions = existsSync(options.dispositions) ? JSON.parse(readFileSync(options.dispositions, 'utf8')).findings ?? {} : {};
+  const { dispositions, problems } = readDispositions(options.dispositions);
   const config = existsSync(options.config) ? JSON.parse(readFileSync(options.config, 'utf8')) : {};
   const candidatesText = existsSync(CANDIDATES_FILE) ? readFileSync(CANDIDATES_FILE, 'utf8') : '';
-  const problems = checkDispositions(findings, dispositions, candidatesText);
+  problems.push(...checkDispositions(findings, dispositions, candidatesText));
   if (!problems.length && options.evidence) problems.push(...proveRedToGreen(findings, dispositions, options, config));
   const summary = summarize(findings, dispositions, problems, advisory);
   console.log(summary);

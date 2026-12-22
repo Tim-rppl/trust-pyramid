@@ -21,7 +21,7 @@ FORMS=(
   '#[[:space:]]*(ruff|flake8)[[:space:]]*:[[:space:]]*([Nn][Oo][Qq][Aa]|disable|ignore)'
   '#[[:space:]]*type:[[:space:]]*ignore'
   '#[[:space:]]*pyright:[[:space:]]*(ignore|[^#]*=[[:space:]]*(false|none))'
-  '#[[:space:]]*mypy:[[:space:]]*(ignore-errors|disable-error-code)'
+  '#[[:space:]]*mypy:[[:space:]]*([^#]*,[[:space:]]*)?(ignore[-_]errors|disable[-_]error[-_]code)'
   'pylint:[[:space:]]*disable'
   '//[[:space:]]*nolint'
   'NOLINT'
@@ -33,8 +33,9 @@ PATTERN=$(IFS='|'; printf '%s' "${FORMS[*]}")
 # Skipped or focused tests, checked only in test files: it.skip / test.only / describe.todo (also with
 # spaces, or assigned to a name without a call), xit / fdescribe, { skip: true }, runtime skips with
 # no argument or a reason (t.skip(), ctx.skip('why'), this.skip()), pytest and unittest skips, Go
-# t.Skip.
-SKIP_PATTERN='(^|[^A-Za-z0-9_$])(it|test|describe|suite|context|bench)[[:space:]]*[.][[:space:]]*(skip|only|todo)([^A-Za-z0-9_$]|$)|(^|[^A-Za-z0-9_$.])(xit|xtest|xdescribe|fit|fdescribe)[[:space:]]*[(]|[{,][[:space:]]*(skip|only)[[:space:]]*:[[:space:]]*(true|["`'"'"'])|[A-Za-z_$][A-Za-z0-9_$]*[[:space:]]*[.][[:space:]]*(skip|todo)[[:space:]]*[(][[:space:]]*([)]|["`'"'"'])|@pytest[.]mark[.](skip|skipif|xfail)|pytest[.](skip|xfail)[[:space:]]*[(]|@unittest[.](skip|skipIf|skipUnless|expectedFailure)|[.]skipTest[(]|(^|[^A-Za-z0-9_])[tb][.]Skip(f|Now)?[(]'
+# t.Skip. A pytest mark also counts as a value: pytestmark = pytest.mark.skip (skips the whole file),
+# [pytest.mark.skip], marks=pytest.mark.skip. Not in a comment, and not a custom mark (skip_slow).
+SKIP_PATTERN='(^|[^A-Za-z0-9_$])(it|test|describe|suite|context|bench)[[:space:]]*[.][[:space:]]*(skip|only|todo)([^A-Za-z0-9_$]|$)|(^|[^A-Za-z0-9_$.])(xit|xtest|xdescribe|fit|fdescribe)[[:space:]]*[(]|[{,][[:space:]]*(skip|only)[[:space:]]*:[[:space:]]*(true|["`'"'"'])|[A-Za-z_$][A-Za-z0-9_$]*[[:space:]]*[.][[:space:]]*(skip|todo)[[:space:]]*[(][[:space:]]*([)]|["`'"'"'])|@pytest[.]mark[.](skip|skipif|xfail)|^([^#]*[=[(,])?[[:space:]]*pytest[.]mark[.](skip|skipif|xfail)([^A-Za-z0-9_]|$)|pytest[.](skip|xfail)[[:space:]]*[(]|@unittest[.](skip|skipIf|skipUnless|expectedFailure)|[.]skipTest[(]|(^|[^A-Za-z0-9_])[tb][.]Skip(f|Now)?[(]'
 TEST_FILE='(^|/)(tests?|__tests__|spec|e2e)/|[.](test|spec)[.][cm]?[jt]sx?$|_test[.](go|py)$|(^|/)test_[^/]*[.]py$'
 allowed=quality/allowed-suppressions.txt
 

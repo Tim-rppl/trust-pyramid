@@ -40,6 +40,10 @@ const FORMS = [
   ['pyright: rule=false', '# pyright: reportMissingImports=false', '# pyright: reportMissingImports=true'],
   ['mypy: ignore-errors', '# mypy: ignore-errors', '# mypy: disallow-untyped-defs'],
   ['mypy: disable-error-code', '# mypy: disable-error-code="attr-defined"', '# mypy: enable-error-code="redundant-expr"'],
+  ['mypy: ignore_errors', '# mypy: ignore_errors', '# mypy: warn_unused_ignores'],
+  ['mypy: ignore_errors=True', '# mypy: ignore_errors=True', '# mypy: disallow_untyped_defs=True'],
+  ['mypy: disable_error_code', '# mypy: disable_error_code="attr-defined"', '# mypy: enable_error_code="redundant-expr"'],
+  ['mypy: after another option', '# mypy: strict=False, ignore-errors', '# mypy: strict=False, warn-unused-ignores'],
   ['pylint: disable', '# pylint: disable=invalid-name', '# pylint: enable=invalid-name'],
   ['nolint (Go)', 'f() //nolint:errcheck', 'f() // no linter covers this'],
   ['NOLINT (C++)', 'int x; // NOLINT(readability)', 'int x; // no lint findings'],
@@ -73,6 +77,32 @@ test('suppression forms: every form is blocked at its line, and a similar harmle
   // A form added to the script without a case here would go untested.
   const script = readFileSync(join(TEMPLATES, 'scripts/no-suppressions.sh'), 'utf8');
   assert.equal(script.match(/^FORMS=\(\n([\s\S]*?)\n\)$/m)[1].split('\n').length, 16, 'added a form? add a case to FORMS in this test too');
+});
+
+// Each blocked form was run with pytest 9: the test in the file is reported as skipped or xfailed.
+test('pytest marks used as a value are skips; other marks, comments and prose are not', () => {
+  const blocked = [
+    'pytestmark = pytest.mark.skip', "pytestmark = pytest.mark.skip(reason='later')", 'pytestmark = [pytest.mark.slow, pytest.mark.skip]',
+    'pytestmark = [', '    pytest.mark.skip,', ']',
+    "pytestmark = pytest.mark.skipif(True, reason='x')", 'pytestmark = pytest.mark.xfail', 'pytestmark: object = pytest.mark.skip',
+    "needs_fd = pytest.mark.skipif(True, reason='x')", "@pytest.mark.parametrize('n', [pytest.param(1, marks=pytest.mark.skip)])",
+  ];
+  const harmless = [
+    'pytestmark = pytest.mark.slow', "pytestmark = pytest.mark.usefixtures('db')", 'pytestmark = [pytest.mark.asyncio]',
+    'pytestmark = pytest.mark.skip_slow_setup', '# pytestmark = pytest.mark.skip', 'x = 1  # (pytest.mark.skip was here)',
+    '"""Do not use pytest.mark.skip here."""', "@pytest.mark.parametrize('n', [pytest.param(1, marks=pytest.mark.slow)])",
+  ];
+  const { dir, commit, scan } = project();
+  writeFiles(dir, { 'tests/test_bad.py': `${blocked.join('\n')}\n`, 'tests/test_good.py': `${harmless.join('\n')}\n`, 'src/plugin.py': 'mark = pytest.mark.skip\n' });
+  for (const args of [[], ['base']]) {
+    if (args.length) commit('pr');
+    const result = scan(...args);
+    assert.equal(result.status, 1);
+    for (const [index, line] of blocked.entries()) {
+      if (line.includes('pytest.mark.')) assert.ok(result.stdout.includes(`tests/test_bad.py:${index + 1}: ${line}`), line);
+    }
+    assert.doesNotMatch(result.stdout, /test_good|plugin/);
+  }
 });
 
 test('a suppression the base branch removed after the PR left it is not blamed on the PR', () => {
