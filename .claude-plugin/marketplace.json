@@ -5,7 +5,7 @@
     {
       "name": "trust-pyramid",
       "source": "./",
-      "description": "Quality gates where coding agents prove their own work."
+      "description": "Quality gates for coding agents: rules in code, runtime checks, and evidence for the reviewer."
     }
   ]
 }

@@ -5,15 +5,16 @@
 #   quality-smoke.yml   smoke        when verify/ is installed (Layer 3)
 #   quality-review.yml  ai-review,   when the AI reviewer is installed and the API key secret is set
 #                       review-gate  (Layer 5)
-# Make the status checks of the installed workflows required (Settings -> Branches). Teams also
-# enable "Require review from Code Owners"; a single maintainer cannot approve their own PR, so
-# skip approvals there. Private repositories on GitHub Free have no branch protection: the checks
+# Make "check" (and "smoke", if installed) required status checks (Settings -> Branches). ai-review and
+# review-gate are advisory: leave them out. Teams also enable "Require review from Code Owners"; a
+# single maintainer cannot approve their own PR, so skip approvals there. Private repositories on GitHub Free have no branch protection: the checks
 # are then advisory (see references/gates.md, "Branch protection").
 #
 # Every job runs the BASE branch's copy of the gate scripts and protected files
 # (scripts/trusted-check.sh): a PR that deletes a check or turns a rule off is still checked
 # with the rules as they were before the PR. The PR that introduces the gates is the exception
-# ("Gate bootstrap": the base has no copy yet), and says so in a warning.
+# ("Gate bootstrap": the base has no copy yet), and says so in a warning. This file itself is not
+# covered: GitHub runs the PR's own version of a workflow (references/gates.md, "Known bypasses").
 name: quality
 
 on:

@@ -146,3 +146,33 @@ test('the installed project carries the rule workflow, and nothing tells agents 
   assert.match(ledger, /"The file is protected" or "a\s+maintainer has to add it" is never a reason/);
   assert.doesNotMatch(ledger, /trust-pyramid `add-rule` reference/, 'the ledger must point to a file the project has');
 });
+
+test('docs, manifests and workflows do not promise more than the gates do, and list the known bypasses', () => {
+  const own = ['README.md', 'README.zh-CN.md', 'docs/GUIDE.md', '.claude-plugin/plugin.json', '.claude-plugin/marketplace.json']
+    .map(file => join(ROOT, file));
+  const skill = ['SKILL.md', 'agents/openai.yaml', 'references/gates.md', 'references/layer-5-ai-reviewer.md',
+    'templates/AGENTS.md', 'templates/github/workflows/quality.yml', 'templates/github/workflows/quality-review.yml'].map(file => join(SKILL, file));
+  const claims = /unskippable|(cannot|can't|can not) be (skipped|bypassed)|impossible to bypass|agent-proof|stops? (reading|reviewing) (diffs|AI)|don't have to review|(enforced|enforces)[^.]{0,30}reviewer|不可跳过|(无法|不能)(跳过|绕过)|跳不过|不用再?逐行|停止逐行|强制执行的 AI/i;
+  for (const file of [...own, ...skill]) assert.doesNotMatch(readFileSync(file, 'utf8').replace(/\s+/g, ' '), claims, file);
+
+  const heading = { 'README.md': '## Known bypasses', 'README.zh-CN.md': '## 已知绕过', 'docs/GUIDE.md': '## Known bypasses' };
+  for (const [file, title] of Object.entries(heading)) {
+    const text = readFileSync(join(ROOT, file), 'utf8');
+    assert.ok(text.includes(`\n${title}\n`), file);
+    assert.match(text, /references\/gates\.md#known-bypasses/, file);
+  }
+  assert.match(readFileSync(join(SKILL, 'SKILL.md'), 'utf8'), /\*\*Known bypasses/);
+  const gates = readFileSync(join(SKILL, 'references/gates.md'), 'utf8').split('\n## Known bypasses\n')[1].split('\n## ')[0];
+  for (const topic of ['.github/workflows/', '.npmrc', 'install scripts', 'fixtures/', '--no-verify', 'partly staged', 'administrator']) {
+    assert.ok(gates.includes(topic), `gates.md, Known bypasses: ${topic}`);
+  }
+});
+
+test('nothing tells users to make the AI review a required status check, and the reason is documented', () => {
+  const read = file => readFileSync(join(SKILL, file), 'utf8');
+  assert.match(read('templates/github/workflows/quality-review.yml'), /REVIEW_GATE_MODE: advisory/);
+  assert.doesNotMatch(read('templates/github/workflows/quality-review.yml'), /Required status check: review-gate/);
+  assert.match(read('templates/github/workflows/quality.yml'), /review-gate are advisory: leave them out/);
+  assert.match(read('references/layer-5-ai-reviewer.md'), /## Advisory by default[^]*Do not make `ai-review` or `review-gate` a\s+required status check/);
+  assert.match(read('references/gates.md'), /not `ai-review` or `review-gate`, which are advisory/);
+});

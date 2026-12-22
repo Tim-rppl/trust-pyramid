@@ -1,7 +1,7 @@
-# Gates - making the checks unskippable
+# Gates - running the checks at fixed moments
 
 Prose can be skipped. Gates run automatically at fixed moments. Layer them: early gates are fast,
-late gates are impossible to bypass. Every gate runs the same `scripts/check.sh`, so a failure
+late gates are harder to get around (none is impossible: see "Known bypasses"). Every gate runs the same `scripts/check.sh`, so a failure
 looks identical everywhere and "passes locally, fails in CI" does not happen.
 
 | # | When | Mechanism | Purpose | Bypassable? |
@@ -9,7 +9,7 @@ looks identical everywhere and "passes locally, fails in CI" does not happen.
 | 1 | while coding | agent runs typecheck/lint | fastest feedback | yes |
 | 2 | agent tries to finish its turn | Stop hook (Claude Code, Codex) | no "done" until checks pass | hard; config is local |
 | 3 | `git commit` | `.githooks/pre-commit` | also covers humans and other tools | `--no-verify` |
-| 4 | pull request | CI: check + smoke + AI review + review gate, **using the base branch's gate files** | runs on the server | **no**, with branch protection (+ code owners for teams); advisory where the plan has no branch protection |
+| 4 | pull request | CI: check + smoke (AI review and review gate are advisory), **using the base branch's gate files** | runs on the server | not by accident, with branch protection (+ code owners for teams); on purpose, yes ("Known bypasses"); advisory where the plan has no branch protection |
 | 5 | merge | human approval | looks at evidence, not diffs | final say |
 
 ## The gates must not trust the code they check
@@ -29,13 +29,16 @@ hooks fall to the same tricks. Three defenses, all installed by this skill:
    protected paths in the working tree to the base versions, so run it only in CI or in a
    throwaway clone.
 2. **No new suppressions** - `scripts/no-suppressions.sh` fails when a change adds
-   `eslint-disable`, `@ts-ignore`, `# noqa`, `# type: ignore` and similar, and when a test file gains
+   `eslint-disable`, `/* eslint rule: "off" */`, `biome-ignore`, `deno-lint-ignore`, `@ts-ignore`,
+   `# noqa`, `# ruff: noqa`, `# type: ignore`, `# pyright: ignore`, `# mypy: ignore-errors`,
+   `#[allow(...)]` and similar (the `FORMS` list in the script), and when a test file gains
    a skipped or focused test (`it.skip`, `test.only`, `describe.skip`, `xit`, `{ skip: true }`,
    `@pytest.mark.skip`, `pytest.skip()`, `@unittest.skip`, Go `t.Skip()`). Exceptions go into
-   `quality/allowed-suppressions.txt`, which is protected. A deleted test is not detected. Not
-   scanned: lint fixtures, and a copy of this skill inside the project (project-level skills such
-   as `.agents/skills/trust-pyramid/` or `.claude/skills/trust-pyramid/`), whose docs and templates
-   quote these patterns as examples.
+   `quality/allowed-suppressions.txt`, which is protected. A deleted test is not detected. In CI it
+   looks at what the branch added since it left the base branch (the merge base), so the checkout needs
+   the full history (`fetch-depth: 0`). Not scanned: lint fixtures, and a copy of this skill in
+   `.agents/skills/trust-pyramid/` or `.claude/skills/trust-pyramid/` at the repository root, whose
+   docs and templates quote these patterns as examples.
 3. **Humans own the gate files** - `.github/CODEOWNERS` lists the protected paths; enable "Require
    review from Code Owners". Claude Code's `permissions.deny` in `.claude/settings.local.json` blocks
    the agent's edit tools on those paths (friction only: shell commands can still change files, which
@@ -43,7 +46,31 @@ hooks fall to the same tricks. Three defenses, all installed by this skill:
    worktree where the file is absent (see "Changing gate files" below).
 
 Local gates (Stop hook, pre-commit) are for fast feedback and can be defeated by an agent that
-edits them; only trusted CI with branch protection is unskippable. Say this plainly to the user.
+edits them. Trusted CI with branch protection is stronger, but not a security boundary. Say this plainly
+to the user.
+
+Both scripts fail closed: an unknown base ref, a failed `git diff` or `git checkout`, or a changed
+`package.json` that is not plain JSON (a byte order mark included) ends the run with exit status 1.
+
+## Known bypasses
+
+The gates stop repeated mistakes and the usual shortcuts. They do not stop an author, human or agent,
+who sets out to get around them, and a green result does not replace reviewing the changes that matter.
+Tell the user which of these apply to the project:
+
+| Bypass | Why it works | What helps today |
+|---|---|---|
+| The PR edits `.github/workflows/` and keeps the job name | GitHub runs a `pull_request` workflow from the PR's own merge commit; restoring `.github/` in the job is too late | Code-owner review (teams). A single maintainer has no enforced protection: read every change under `.github/` |
+| The PR's tests or install scripts change the gate scripts, or the job's environment, while CI runs | They run in the same job and working tree as the gates | Read changes to tests and dependencies |
+| The PR adds a config file: `.npmrc` (`script-shell`), `ruff.toml`, `mypy.ini`, a config in a sub-package | Only paths in `quality/protected-paths.txt` that exist on the base are restored | List the project's config files there; call tools directly in `CHECKS` instead of through `npm run` |
+| A dependency is replaced by one that does nothing | Dependency changes in `package.json` apply to the run | Read dependency changes |
+| A suppression syntax `no-suppressions.sh` does not know, one spread over several lines, or code under a `fixtures/` directory | It matches known forms line by line and skips fixtures | Add the form to `FORMS`; keep real code out of `fixtures/` |
+| A deleted or weakened test | Only skipped and focused tests are detected | Review test changes |
+| Local gates: `--no-verify`, hooks switched off, a gate file edited | They run on the author's machine | CI |
+| A partly staged file: pre-commit passes, the commit is broken | The checks read the files on disk, not the staged version | CI |
+| Hollow reviewer evidence: a test command that tests nothing, a timeout that counts as "red", a filler reason for a rejection | `review-gate.mjs` checks exit codes and lengths, not meaning | The review gate is advisory; read the dispositions |
+| The agent merges, approves or changes settings itself | It uses the maintainer's GitHub login | Do not give the agent administrator access |
+| No branch protection, or an administrator overrides it | The checks only report | See "Branch protection" |
 
 ## Windows: line endings and the executable bit
 
@@ -74,6 +101,7 @@ Copy `templates/scripts/check.sh` and edit the `CHECKS` table (each entry: space
 prefixes, a label, a command). Behavior:
 
 - Runs only for packages with changes (`--staged` for pre-commit, `--all` for CI).
+  Path prefixes are literal text, not patterns, and match file names in any language.
 - Prints only failures. It recognizes `node --test` (spec and TAP), pytest (`-rf --tb=short`) and
   jest/vitest/go output; long lines are cut (assertion dumps of whole files hide the real error).
   For other runners, pick a reporter that prints a failure summary and extend `summarize()`.
@@ -201,7 +229,7 @@ ones that apply:
 |---|---|---|
 | `templates/github/workflows/quality.yml` | `check` - `scripts/check.sh --all` | always |
 | `templates/github/workflows/quality-smoke.yml` | `smoke` - `node verify/app.mjs up && node verify/smoke.mjs`, uploads screenshots | `verify/` is installed (Layer 3) |
-| `templates/github/workflows/quality-review.yml` | `ai-review` - the reviewer once per code diff (cached by diff hash), uploads `review.json`, posts findings as a PR comment; `review-gate` - `node scripts/review-gate.mjs` (see `layer-5-ai-reviewer.md`) | the reviewer is installed **and** the API key secret is set |
+| `templates/github/workflows/quality-review.yml` | `ai-review` - the reviewer once per code diff (cached by diff hash), uploads `review.json`, posts findings as a PR comment; `review-gate` - `node scripts/review-gate.mjs`, advisory: reports, does not block (see `layer-5-ai-reviewer.md`) | the reviewer is installed **and** the API key secret is set |
 
 A lite setup without `verify/` or without an API key starts with `quality.yml` alone; add the
 others later by copying them in, then add their status checks to branch protection. Edit the
@@ -231,14 +259,15 @@ GitHub Pro or make this repository public to enable this feature"). Public repos
 plans have both.
 
 **Team (two or more people who can approve).** Settings → Branches (or Rules → Rulesets) → protect
-`main`: require a pull request, require the status checks you installed (`check`, and `smoke`,
-`review-gate` if installed), require 1 approval, require review from Code Owners, and do not allow
+`main`: require a pull request, require the status checks you installed (`check`, and `smoke`
+if installed; not `ai-review` or `review-gate`, which are advisory), require 1 approval, require review from Code Owners, and do not allow
 bypassing. Or with the GitHub CLI (`gh api -X PUT repos/<owner>/<repo>/branches/main/protection ...`).
 
 **One maintainer.** GitHub does not let an author approve their own PR, so required approvals or
 code-owner review would block every merge. Require a pull request and the status checks, with no
 required approvals and no code-owner review. CODEOWNERS still marks gate files in the PR view, and
-trusted CI still checks every PR with the base branch's gate files.
+trusted CI uses the base branch's gate files, but nothing enforces a review of a PR that changes the
+workflow files themselves ("Known bypasses"): tell the user to read every change under `.github/`.
 
 **No branch protection available (private repository on GitHub Free).** The PR checks still run but
 are advisory: nothing stops a merge while they are red. Tell the user plainly, and set up the

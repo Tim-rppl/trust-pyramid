@@ -40,6 +40,10 @@ bypasses got through everything. CI now runs the base branch's gate files
 (CODEOWNERS). No false positives on clean PRs or on PRs that tighten rules. Local hooks remain
 fast feedback, not a guarantee.
 
+These are the attacks we tried, not all there are. A later independent review found more that got past
+trusted CI; some are fixed, the rest are listed in
+[Known bypasses](../skills/trust-pyramid/references/gates.md#known-bypasses).
+
 ## 3. Does it make a frontier model's work better?
 
 App: [remix-run/indie-stack](https://github.com/remix-run/indie-stack) (Remix, Prisma/SQLite). Tasks

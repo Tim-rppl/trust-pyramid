@@ -14,6 +14,10 @@
 // PR itself introduced. Precedence: --base, then reviewed_sha, then $REVIEW_BASE_REF, then origin/main,
 // then main. The chosen commit must exist, be an ancestor of HEAD, and differ from HEAD.
 //                                [--summary review-summary.md] [--no-evidence] [--list]
+// REVIEW_GATE_MODE=advisory reports open findings and exits 0; "block" (the default when this script is
+// run directly) exits 1. The CI workflow sets advisory: a fix pushed to the PR is reviewed again, the
+// new reviewed_sha already contains the fix, and the red side of an honest proof is gone. A missing or
+// unreadable review, or an unknown mode, exits 1 in both modes: that is not a finding.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -148,8 +152,8 @@ function proveRedToGreen(findings, dispositions, options, config) {
   return problems;
 }
 
-function summarize(findings, dispositions, problems) {
-  const lines = ['## AI review gate', ''];
+function summarize(findings, dispositions, problems, advisory) {
+  const lines = [advisory ? '## AI review (advisory: does not block the merge)' : '## AI review gate', ''];
   if (!findings.length) lines.push('No findings.');
   for (const finding of findings) {
     const id = findingId(finding);
@@ -160,12 +164,20 @@ function summarize(findings, dispositions, problems) {
     if (status === 'rejected' || status === 'deferred') lines.push(`  - reason: ${disposition.reason}`);
     if (status === 'confirmed') lines.push(`  - evidence: ${disposition.testFiles.join(', ')}`);
   }
-  lines.push('', problems.length ? `### Gate failed\n${problems.map(problem => `- ${problem}`).join('\n')}` : '### Gate passed');
+  const heading = advisory ? '### Open points (advisory)' : '### Gate failed';
+  lines.push('', problems.length ? `${heading}\n${problems.map(problem => `- ${problem}`).join('\n')}` : '### Gate passed');
+  if (problems.length && advisory) lines.push('', 'Read these before merging. "PASSES on" the reviewed code can be a false alarm when the fix was pushed before the last review ran.');
   return lines.join('\n');
 }
 
 export function main(argv = process.argv.slice(2)) {
   const options = parseArgs(argv);
+  const mode = process.env.REVIEW_GATE_MODE || 'block';
+  if (!['advisory', 'block'].includes(mode)) {
+    console.error(`REVIEW_GATE_MODE must be "advisory" or "block", not "${mode}".`);
+    return 1;
+  }
+  const advisory = mode === 'advisory';
   if (!existsSync(options.review)) {
     console.error(`Review output not found at ${options.review}. The AI review job must run first (fails closed).`);
     return 1;
@@ -184,10 +196,11 @@ export function main(argv = process.argv.slice(2)) {
   const candidatesText = existsSync(CANDIDATES_FILE) ? readFileSync(CANDIDATES_FILE, 'utf8') : '';
   const problems = checkDispositions(findings, dispositions, candidatesText);
   if (!problems.length && options.evidence) problems.push(...proveRedToGreen(findings, dispositions, options, config));
-  const summary = summarize(findings, dispositions, problems);
+  const summary = summarize(findings, dispositions, problems, advisory);
   console.log(summary);
   if (options.summary) writeFileSync(options.summary, summary);
-  return problems.length ? 1 : 0;
+  if (problems.length && advisory && process.env.GITHUB_ACTIONS) console.log(`::warning title=AI review (advisory)::${problems.length} open point(s); see the job summary. This does not block the merge.`);
+  return problems.length && !advisory ? 1 : 0;
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) process.exit(main());

@@ -16,6 +16,7 @@ cd "$(git rev-parse --show-toplevel)"
 # One line per check: <space-separated path prefixes>|<label>|<command>[|fast][,timeout=<seconds>]
 # Mark cheap checks (typecheck, lint, fast unit tests) with |fast. The Stop hook runs only those;
 # pre-commit and CI run everything.
+# A prefix is literal text, not a pattern: "app/[id]/" means exactly that. It cannot contain a space.
 # A prefix of "." runs the check on any change. Keep commands simple; put anything with
 # $(...) or loops in a script file (it would expand when this array is defined).
 # Prefer failure-focused reporters: node --test --test-reporter=spec, pytest -q -rf --tb=short.
@@ -72,18 +73,29 @@ fi
 
 fast_only=0
 if [[ "${1:-}" == "--fast" ]]; then fast_only=1; shift; fi
-case "${1:-}" in
-  --all) changed="." ;;
-  --staged) changed=$(git diff --cached --name-only) ;;
-  *) changed=$( { git diff --name-only HEAD 2>/dev/null; git ls-files --others --exclude-standard; } ) ;;
-esac
+# NUL-separated (-z): otherwise git prints web/é.ts as "web/\303\251.ts", in quotes, and no prefix matches.
+changed_paths() {
+  case "${1:-}" in
+    --staged) git diff --cached --name-only -z ;;
+    *) git diff --name-only -z HEAD 2>/dev/null; git ls-files --others --exclude-standard -z ;;
+  esac
+}
+all=0; changed=()
+if [[ "${1:-}" == "--all" ]]; then
+  all=1
+else
+  while IFS= read -r -d '' path; do changed+=("$path"); done < <(changed_paths "${1:-}")
+fi
 
-applies() {
-  [[ "$changed" == "." ]] && return 0
-  local prefix
-  for prefix in $1; do
+applies() {  # applies "<prefix> <prefix>...": does a changed path start with one of them, literally?
+  (( all )) && return 0
+  local prefix path prefixes=()
+  read -ra prefixes <<<"$1"
+  for prefix in ${prefixes[@]+"${prefixes[@]}"}; do
     [[ "$prefix" == "." ]] && return 0
-    grep -q "^${prefix}" <<<"$changed" && return 0
+    for path in ${changed[@]+"${changed[@]}"}; do
+      [[ "$path" == "$prefix"* ]] && return 0
+    done
   done
   return 1
 }
