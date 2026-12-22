@@ -1,6 +1,6 @@
 # Changes to the quality gates need a human. Replace @OWNER with your GitHub username or team.
-# Teams: enable "Require review from Code Owners" in branch protection. A single maintainer cannot
-# approve their own PR, so leave that off; this file still marks gate files in every PR.
+# "Require review from Code Owners" in branch protection makes these changes wait for an owner. It holds only
+# when the agent does not use an owner's GitHub login (docs/PROTECTION.md of the trust-pyramid repository).
 /scripts/                         @OWNER
 /lint/                            @OWNER
 /.githooks/                       @OWNER
@@ -11,9 +11,15 @@
 /quality/review.config.json       @OWNER
 /verify/smoke.mjs                 @OWNER
 /verify/verify.config.mjs         @OWNER
-/.oxlintrc.json                   @OWNER
-/eslint.config.js                 @OWNER
-/tsconfig.json                    @OWNER
 /pyproject.toml                   @OWNER
 /.claude/settings.json            @OWNER
 /.codex/hooks.json                @OWNER
+# Config files that tools find by themselves, in any folder (as in quality/protected-paths.txt)
+**/.npmrc                         @OWNER
+**/tsconfig*.json                 @OWNER
+**/.oxlintrc.json                 @OWNER
+**/eslint.config.*                @OWNER
+**/ruff.toml                      @OWNER
+**/.ruff.toml                     @OWNER
+**/mypy.ini                       @OWNER
+**/.mypy.ini                      @OWNER

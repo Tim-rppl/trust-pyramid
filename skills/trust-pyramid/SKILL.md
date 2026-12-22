@@ -14,9 +14,9 @@ The method follows Lauren Tan's talk "All Code Is Slop (Except Mine)" (AI Engine
 and adds an AI reviewer layer for the early phase when there are few rules.
 
 **Known bypasses - never promise more than this.** The gates stop repeated mistakes and common shortcuts;
-they are not a security boundary and do not replace review. A PR can edit its own workflow file, its code
-runs in the same CI job as the gates, new config files are not restored from the base branch, and local
-gates can be switched off. Before setup ends, tell the user which entries of `references/gates.md`,
+they are not a security boundary and do not replace review. A PR can edit its own workflow file, its
+tests and install scripts can interfere with the CI job `check` (not with `policy`), config files that
+the protected list does not name can change a check, and local gates can be switched off. Before setup ends, tell the user which entries of `references/gates.md`,
 "Known bypasses", apply to their project. Do not tell a user that they can stop reviewing.
 
 ## Core rules (apply to everything you build with this skill)
@@ -188,7 +188,7 @@ Write a short root `AGENTS.md` (Claude Code: `CLAUDE.md` containing `@AGENTS.md`
    branch (the default branch, or a throwaway base as in `references/gates.md`, "Bootstrap"),
    open a throwaway probe PR based on it that reintroduces one mistake a rule catches, committed
    with `--no-verify` only for this probe (the local gates would stop it otherwise). Expect the
-   CI `check` job to fail at the exact file:line, record the result, then close the PR and delete
+   CI `policy` and `check` jobs to fail at the exact file:line, record the result, then close the PR and delete
    its branch without merging.
 5. Record the installation for future upgrades: `node <skill>/tools/upgrade.mjs record --project .`
    (`<skill>` is this skill's directory) writes `quality/trust-pyramid.lock.json`. Commit it.
@@ -207,7 +207,7 @@ Commit to a new branch. Never push or deploy unless the user asks.
 | `templates/scripts/check.sh` | `scripts/check.sh` (edit `CHECKS`, `SETUP` and `NOT_RUN`; keep the `trust-pyramid:project-start/end` markers) |
 | `templates/scripts/stop-gate.sh` | `scripts/stop-gate.sh` |
 | `templates/scripts/install-agent-hooks.sh` | `scripts/install-agent-hooks.sh` (the user runs it; asks, then merges) |
-| `templates/scripts/hook-status.sh` | `scripts/hook-status.sh` (is every gate on in this clone; pre-commit reminds until it is) |
+| `templates/scripts/hook-status.sh` | `scripts/hook-status.sh` (is every gate on in this clone, and how far GitHub enforces them; pre-commit reminds until it is) |
 | `templates/claude/settings.json` | staged as `quality/install/claude-settings.json`; the installer merges it into `.claude/settings.json`: the Stop hook |
 | `templates/claude/settings.local.json` | `.claude/settings.local.json` (per machine): `permissions.deny` for gate files |
 | `templates/codex/hooks.json` | `.codex/hooks.json` |
@@ -218,7 +218,7 @@ Commit to a new branch. Never push or deploy unless the user asks.
 | `templates/quality/` | `quality/` (reviewer prompt, review config, dispositions, ledgers) |
 | `templates/scripts/review-gate.mjs` | `scripts/review-gate.mjs` |
 | `templates/scripts/gate-log.sh`, `templates/scripts/gate-report.mjs` | `scripts/` (record what the gates block; weekly summary) |
-| `templates/scripts/trusted-check.sh`, `templates/scripts/no-suppressions.sh` | `scripts/` (CI uses the base branch's copies) |
+| `templates/scripts/policy-check.sh`, `templates/scripts/trusted-check.sh`, `templates/scripts/no-suppressions.sh` | `scripts/` (CI uses the base branch's copies) |
 | `templates/quality/protected-paths.txt`, `templates/quality/allowed-suppressions.txt` | `quality/` (edit the list for the project) |
 | `templates/quality/ADD_RULE.md`, `templates/quality/rule-candidates.md` | `quality/`: how the agent proposes a rule and, on a yes, adds it itself; and the ledger. Ledger reasons are never "protected" or "a maintainer must do it" |
 | `templates/github/CODEOWNERS` | `.github/CODEOWNERS` (replace `@OWNER`) |

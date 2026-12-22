@@ -46,7 +46,7 @@ test('Codex metadata and Claude plugin manifests are present and consistent', ()
 
 test('shell templates are executable in the git index', () => {
   // The index mode is what a clone gets. The file system mode says nothing on Windows (core.fileMode=false).
-  const paths = ['scripts/check.sh', 'scripts/stop-gate.sh', 'scripts/install-agent-hooks.sh', 'scripts/hook-status.sh', 'scripts/trusted-check.sh', 'scripts/no-suppressions.sh', 'scripts/gate-log.sh', 'githooks/pre-commit', 'github-text/commit-msg']
+  const paths = ['scripts/check.sh', 'scripts/stop-gate.sh', 'scripts/install-agent-hooks.sh', 'scripts/hook-status.sh', 'scripts/trusted-check.sh', 'scripts/policy-check.sh', 'scripts/no-suppressions.sh', 'scripts/gate-log.sh', 'githooks/pre-commit', 'github-text/commit-msg']
     .map(path => `skills/trust-pyramid/templates/${path}`);
   const modes = execFileSync('git', ['ls-files', '-s', '--', ...paths], { cwd: ROOT, encoding: 'utf8' }).trim().split('\n');
   assert.equal(modes.length, paths.length, 'every shell template is tracked');
@@ -58,7 +58,7 @@ test('CI never executes gate files from the PR checkout', () => {
     .map(file => readFileSync(join(SKILL, 'templates/github/workflows', file), 'utf8')).join('\n');
   const runLines = workflow.split('\n').filter(line => !line.trim().startsWith('#'));
   const body = runLines.join('\n');
-  assert.doesNotMatch(body, /^\s*(- run: )?(bash )?scripts\/(check|trusted-check)\.sh/m, 'check.sh must run through the base copy of trusted-check.sh');
+  assert.doesNotMatch(body, /^\s*(- run: )?(bash )?scripts\/(check|trusted-check|policy-check)\.sh/m, 'check.sh must run through the base copy of trusted-check.sh');
   assert.doesNotMatch(body, /node scripts\/review-gate\.mjs|from '\.\/scripts\/review-gate\.mjs'/, 'review-gate must be the base copy');
   assert.match(body, /git checkout "\$BASE_SHA" -- quality\/reviewer-prompt\.md/, 'the reviewer prompt must come from base');
   assert.equal((body.match(/git show "\$BASE_SHA:scripts\/trusted-check\.sh"/g) ?? []).length, 2, 'check and smoke both use trusted-check');
@@ -97,7 +97,7 @@ test('tests and templates never spawn npx or python3 by name (both break on Wind
 test('CI is split per layer: the always-installed workflow needs neither verify/ nor an API key', () => {
   const dir = join(SKILL, 'templates/github/workflows');
   const jobs = file => [...readFileSync(join(dir, file), 'utf8').split('\njobs:\n')[1].matchAll(/^ {2}([\w-]+):$/gm)].map(match => match[1]);
-  assert.deepEqual(jobs('quality.yml'), ['check']);
+  assert.deepEqual(jobs('quality.yml'), ['policy', 'check']);
   assert.deepEqual(jobs('quality-smoke.yml'), ['smoke']);
   assert.deepEqual(jobs('quality-review.yml'), ['ai-review', 'review-gate']);
   const lite = readFileSync(join(dir, 'quality.yml'), 'utf8').split('\n').filter(line => !line.trim().startsWith('#')).join('\n');

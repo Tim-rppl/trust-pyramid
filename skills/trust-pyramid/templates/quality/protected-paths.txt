@@ -1,6 +1,9 @@
-# Files that define the quality gates. CI always uses the BASE branch's version of these
-# (scripts/trusted-check.sh), and .github/CODEOWNERS requires a human to approve changes to them.
-# Add the project's lint configs, test configs and anything else that decides pass/fail.
+# Files that define the quality gates. CI uses the BASE branch's version of these (scripts/policy-check.sh,
+# scripts/trusted-check.sh), reports every change to them, new files included, and .github/CODEOWNERS
+# asks a human to approve them. Add the project's lint configs, test configs and anything else that
+# decides pass/fail.
+# An entry is a path from the repository root, or a pattern when it has * or ?: **/ruff.toml means
+# ruff.toml in any folder, the root included. Keep .github/CODEOWNERS in step.
 scripts/
 lint/
 .githooks/
@@ -11,9 +14,15 @@ quality/reviewer-prompt.md
 quality/review.config.json
 verify/smoke.mjs
 verify/verify.config.mjs
-.oxlintrc.json
-eslint.config.js
-tsconfig.json
 pyproject.toml
 .claude/settings.json
 .codex/hooks.json
+# Config files that tools find by themselves, in any folder
+**/.npmrc
+**/tsconfig*.json
+**/.oxlintrc.json
+**/eslint.config.*
+**/ruff.toml
+**/.ruff.toml
+**/mypy.ini
+**/.mypy.ini

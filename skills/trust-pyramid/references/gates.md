@@ -9,7 +9,7 @@ looks identical everywhere and "passes locally, fails in CI" does not happen.
 | 1 | while coding | agent runs typecheck/lint | fastest feedback | yes |
 | 2 | agent tries to finish its turn | Stop hook (Claude Code, Codex) | no "done" until checks pass | hard; config is local |
 | 3 | `git commit` | `.githooks/pre-commit` | also covers humans and other tools | `--no-verify` |
-| 4 | pull request | CI: check + smoke (AI review and review gate are advisory), **using the base branch's gate files** | runs on the server | not by accident, with branch protection (+ code owners for teams); on purpose, yes ("Known bypasses"); advisory where the plan has no branch protection |
+| 4 | pull request | CI: policy + check + smoke (AI review and review gate are advisory), **using the base branch's gate files** | runs on the server | not by accident, with branch protection (+ code-owner review for gate changes); on purpose, yes ("Known bypasses"); advisory where the plan has no branch protection |
 | 5 | merge | human approval | looks at evidence, not diffs | final say |
 
 ## The gates must not trust the code they check
@@ -28,6 +28,12 @@ hooks fall to the same tricks. Three defenses, all installed by this skill:
    still checked with the old script. It is the CI entry point: run locally, it rewrites the
    protected paths in the working tree to the base versions, so run it only in CI or in a
    throwaway clone.
+   An entry with `*` is a pattern, so `**/.npmrc`, `**/tsconfig*.json`, `**/ruff.toml` and
+   `**/mypy.ini` cover every folder. Protected files a PR adds are reported, and a new config file is
+   not used for that run. New `tsconfig*.json` files are reported but stay (a new package needs its
+   own), and so do new files in a protected folder.
+   The job `policy` (`scripts/policy-check.sh <base>`) goes further: it runs the checks marked
+   `policy` with the base branch's tools on the PR's files and starts none of the PR's code.
 2. **No new suppressions** - `scripts/no-suppressions.sh` fails when a change adds
    `eslint-disable`, `/* eslint rule: "off" */`, `biome-ignore`, `deno-lint-ignore`, `@ts-ignore`,
    `# noqa`, `# ruff: noqa`, `# type: ignore`, `# pyright: ignore`, `# mypy: ignore-errors`,
@@ -52,7 +58,7 @@ Local gates (Stop hook, pre-commit) are for fast feedback and can be defeated by
 edits them. Trusted CI with branch protection is stronger, but not a security boundary. Say this plainly
 to the user.
 
-Both scripts fail closed: an unknown base ref, a failed `git diff` or `git checkout`, or a changed
+These scripts fail closed: an unknown base ref, a failed `git diff` or `git checkout`, or a changed
 `package.json` that is not plain JSON (a byte order mark included) ends the run with exit status 1.
 
 ## Known bypasses
@@ -63,16 +69,19 @@ Tell the user which of these apply to the project:
 
 | Bypass | Why it works | What helps today |
 |---|---|---|
-| The PR edits `.github/workflows/` and keeps the job name | GitHub runs a `pull_request` workflow from the PR's own merge commit; restoring `.github/` in the job is too late | Code-owner review (teams). A single maintainer has no enforced protection: read every change under `.github/` |
-| The PR's tests or install scripts change the gate scripts, or the job's environment, while CI runs | They run in the same job and working tree as the gates | Read changes to tests and dependencies |
-| The PR adds a config file: `.npmrc` (`script-shell`), `ruff.toml`, `mypy.ini`, a config in a sub-package | Only paths in `quality/protected-paths.txt` that exist on the base are restored | List the project's config files there; call tools directly in `CHECKS` instead of through `npm run` |
+| The PR edits `.github/workflows/` and keeps the job name | GitHub runs a `pull_request` workflow from the PR's own merge commit; restoring `.github/` in the job is too late | Code-owner review, with the agent on its own GitHub identity ("Branch protection"). Otherwise read every change under `.github/` |
+| The PR's tests or install scripts change the gate scripts, or the environment, of the job `check` | They run in that job | The job `policy` runs none of the PR's code, so lint and the suppression scan hold. Tests, builds and type checks run only in `check`: read changes to tests and dependencies |
+| The PR adds a config file that `quality/protected-paths.txt` does not name | Tools find it by themselves. Common ones are listed: `.npmrc` (`script-shell`), `tsconfig*.json`, `ruff.toml`, `mypy.ini`, `.oxlintrc.json`, `eslint.config.*` | List the project's other config files there; in `CHECKS`, call tools directly and name the config file |
+| A new package brings a loose `tsconfig.json` | New ones are reported, not removed | Read the report "adds files that quality/protected-paths.txt protects" |
+| A check that is not marked `policy`, or a project without any | `policy` runs only the marked ones, and the suppression scan | Mark every check that only reads files |
+| A required check is set to green by hand | Anyone with write access can report a status under any name, unless the check has a fixed source | Choose "GitHub Actions" as the source of each required check; `hook-status.sh` points this out |
 | A dependency is replaced by one that does nothing | Dependency changes in `package.json` apply to the run | Read dependency changes |
 | A suppression syntax `no-suppressions.sh` does not know, one spread over several lines, or code under a `fixtures/` directory | It matches known forms line by line and skips fixtures | Add the form to `FORMS`; keep real code out of `fixtures/` |
 | A deleted or weakened test | Only skipped and focused tests are detected | Review test changes |
 | Local gates: `--no-verify`, hooks switched off, a gate file edited | They run on the author's machine | CI |
 | A partly staged file: pre-commit passes, the commit is broken | The checks read the files on disk, not the staged version | CI |
 | Hollow reviewer evidence: a test command that tests nothing, a timeout that counts as "red", a filler reason for a rejection | `review-gate.mjs` checks exit codes and lengths, not meaning | The review gate is advisory; read the dispositions |
-| The agent merges, approves or changes settings itself | It uses the maintainer's GitHub login | Do not give the agent administrator access |
+| The agent merges, approves or changes settings itself | It uses the maintainer's GitHub login | Give the agent its own GitHub identity without administrator access ("Branch protection") |
 | No branch protection, or an administrator overrides it | The checks only report | See "Branch protection" |
 
 ## Windows: line endings and the executable bit
@@ -136,6 +145,12 @@ prefixes, a label, a command). Behavior:
   the test runner with explicit files) over `npm run <script>`: what a direct command does is defined
   in `scripts/check.sh`, which is protected. When a check does go through an npm script,
   trusted-check uses the base branch's `"scripts"` for every `package.json` the base has.
+- Name the config file too (`oxlint -c .oxlintrc.json --disable-nested-config`, `ruff --config`,
+  `mypy --config-file`, `tsc -p`): a tool that looks for its config finds one in a sub-folder first.
+- Mark a check `policy` when it only reads files (lint, boundary rules), and the `SETUP` entry of its
+  tool as well (`...|<install command>|<prefixes>|policy`). The CI job `policy` runs those, and refuses
+  npm scripts, `npx`, `pytest`, `python -m` and `node --test`. Keep the linter in its own package
+  (`lint/package.json`), so its install does not need the project's dependencies.
 
 ## Pre-commit
 
@@ -222,6 +237,9 @@ A hook that is not registered never runs, and nothing tells the user. So:
   staged in `quality/install/`), `disableAllHooks` in user or project settings, pre-commit, and
   when the Stop hook last ran (`stop-gate.sh` writes `.quality-state/stop-gate-last-run`). Exit 1
   when something expected is missing. Setup does not pass Phase 5 until it is clean.
+  The full report also shows the protection level on GitHub, read with `gh` and never changed: local
+  only; CI, advisory; CI required; CI required and gate changes need approval. What it cannot read is
+  "unknown". The level does not change the exit status.
 
 ## CI
 
@@ -230,7 +248,7 @@ ones that apply:
 
 | Template | Jobs (status checks) | Install when |
 |---|---|---|
-| `templates/github/workflows/quality.yml` | `check` - `scripts/check.sh --all` | always |
+| `templates/github/workflows/quality.yml` | `policy` - lint and suppressions with the base branch's rules and tools, none of the PR's code runs; `check` - `scripts/check.sh --all` | always |
 | `templates/github/workflows/quality-smoke.yml` | `smoke` - `node verify/app.mjs up && node verify/smoke.mjs`, uploads screenshots | `verify/` is installed (Layer 3) |
 | `templates/github/workflows/quality-review.yml` | `ai-review` - the reviewer once per code diff (cached by diff hash), uploads `review.json`, posts findings as a PR comment; `review-gate` - `node scripts/review-gate.mjs`, advisory: reports, does not block (see `layer-5-ai-reviewer.md`) | the reviewer is installed **and** the API key secret is set |
 
@@ -253,6 +271,14 @@ not in '<base sha>'` (exit code 128), which reads like a broken setup. Tell the 
   confirm the `check` job uses the base copies (no `Gate bootstrap` warning). Then merge the gate PR
   into the default branch.
 
+### Which commit is the base
+
+The `base.sha` of a pull request event can be older than the base branch: in a test on GitHub it stayed
+the same after other pull requests had merged, even after closing and reopening. The workflows therefore
+use the first parent of GitHub's merge commit, which is the base branch's tip when the run was triggered.
+A PR whose checks ran before a rule was merged is not checked again by itself; "Require branches to be up
+to date before merging" forces that.
+
 ## Branch protection (the user must do this once)
 
 Branch protection is what makes the checks mandatory. Check availability in Phase 0, not after
@@ -261,16 +287,23 @@ building: on GitHub Free, private repositories get neither branch protection nor
 GitHub Pro or make this repository public to enable this feature"). Public repositories and paid
 plans have both.
 
-**Team (two or more people who can approve).** Settings → Branches (or Rules → Rulesets) → protect
-`main`: require a pull request, require the status checks you installed (`check`, and `smoke`
-if installed; not `ai-review` or `review-gate`, which are advisory), require 1 approval, require review from Code Owners, and do not allow
-bypassing. Or with the GitHub CLI (`gh api -X PUT repos/<owner>/<repo>/branches/main/protection ...`).
+The levels, what each does and does not stop, and the steps for the user are in the guide
+[PROTECTION.md](https://github.com/Tim-rppl/trust-pyramid/blob/main/docs/PROTECTION.md)
+([Chinese](https://github.com/Tim-rppl/trust-pyramid/blob/main/docs/PROTECTION.zh-CN.md)). Which one applies:
 
-**One maintainer.** GitHub does not let an author approve their own PR, so required approvals or
-code-owner review would block every merge. Require a pull request and the status checks, with no
-required approvals and no code-owner review. CODEOWNERS still marks gate files in the PR view, and
-trusted CI uses the base branch's gate files, but nothing enforces a review of a PR that changes the
-workflow files themselves ("Known bypasses"): tell the user to read every change under `.github/`.
+**Every project with branch protection.** Protect the default branch: require a pull request, require the
+status checks you installed (`policy`, `check`, and `smoke` if installed;
+not `ai-review` or `review-gate`, which are advisory) with "GitHub Actions" as their source, and do not allow bypassing.
+
+**Gate changes need a person (optional).** Also require review from Code Owners and dismiss stale
+approvals. With 0 required approvals, only pull requests that touch a path in CODEOWNERS wait for a
+person. It holds only when the agent does not use the owner's login: GitHub lets the only code owner merge
+their own gate change without a review. Teams whose members approve each other's work, and whose agents do
+not run on a code owner's login, need no extra account. **One maintainer:** the agent needs its own
+identity. Without one, required approvals would block every merge (an author cannot approve their own PR),
+so leave them at 0 and read every change under `.github/` and `scripts/`.
+
+Never create accounts or change these settings yourself: show the user the guide.
 
 **No branch protection available (private repository on GitHub Free).** The PR checks still run but
 are advisory: nothing stops a merge while they are red. Tell the user plainly, and set up the

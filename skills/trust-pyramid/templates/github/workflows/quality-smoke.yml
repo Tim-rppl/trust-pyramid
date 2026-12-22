@@ -29,6 +29,9 @@ jobs:
       - run: npx --prefix verify playwright install --with-deps chromium
       - name: Smoke flow with the base branch's smoke steps
         run: |
+          # The event's base.sha can be older than the base branch is now. GitHub's merge commit ($GITHUB_SHA)
+          # has the tip it was merged into as its first parent: use that, so the current rules apply.
+          if [ "$(git rev-parse HEAD)" = "${GITHUB_SHA:-}" ] && git rev-parse -q --verify "HEAD^2" >/dev/null; then BASE_SHA=$(git rev-parse "HEAD^1"); fi
           if git cat-file -e "$BASE_SHA:scripts/trusted-check.sh" 2>/dev/null; then
             git show "$BASE_SHA:scripts/trusted-check.sh" > "$RUNNER_TEMP/trusted-check.sh"
           else

@@ -40,8 +40,28 @@ promised more than the gates do.
   copy of the script were read as new suppressions, so adding or upgrading the skill failed the
   check locally and in CI. Such copies are now skipped. Local runs also skip every `fixtures/`
   directory, as CI runs already did.
+- **CI has a job that runs none of the PR's code:** `policy` (`scripts/policy-check.sh`) runs lint and the
+  suppression scan with the base branch's rules, config and tools. A PR's test that rewrites `scripts/` can
+  turn `check` green, not `policy`. `check` runs everything, as before.
+- **Config files in any folder are covered:** `quality/protected-paths.txt` takes patterns, and lists
+  `.npmrc`, `tsconfig*.json`, `ruff.toml`, `mypy.ini`, `.oxlintrc.json` and `eslint.config.*` for every
+  folder. Protected files a PR adds are reported; new config files are not used for that run.
+- **CI uses the current rules of the base branch:** a pull request event can carry an outdated `base.sha`.
+  The run then used old rules, and blamed the PR for gate changes made on the base branch.
+- **`hook-status.sh` shows the protection level on GitHub:** local only; CI, advisory; CI required; CI
+  required and gate changes need approval. What it cannot read is "unknown".
+- **Guide to the protection levels** in English and Chinese: `docs/PROTECTION.md`.
 
 ### Upgrade notes
+
+- **Add `policy` to the required status checks** after the upgrade is merged, with "GitHub Actions" as the
+  source of every required check.
+- In `scripts/check.sh`, mark the checks that only read files with `policy`, and the `SETUP` entry of their
+  tool. Call the tool directly with its config file (see the template). Until then `policy` runs only the
+  suppression scan. The PR that adds the job is checked by its own rules (`Gate bootstrap`).
+- Merge the new entries into `quality/protected-paths.txt` and `.github/CODEOWNERS` (`**/...`). From then
+  on, a change to an existing `tsconfig*.json` or `.npmrc` applies in CI after it merges: put it in its
+  own PR when other changes depend on it.
 
 - `scripts/no-suppressions.sh`, `scripts/check.sh`, `scripts/trusted-check.sh`,
   `scripts/review-gate.mjs`, `quality.yml` and `quality-review.yml` change; the upgrade replaces or merges them.

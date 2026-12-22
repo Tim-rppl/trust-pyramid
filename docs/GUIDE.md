@@ -7,6 +7,7 @@ Details behind the [README](../README.md). The agent's own instructions are in
 - [What gets added to your project](#what-gets-added-to-your-project)
 - [The AI reviewer](#the-ai-reviewer)
 - [Known bypasses](#known-bypasses)
+- [Protection levels](PROTECTION.md) ([中文](PROTECTION.zh-CN.md))
 - [Daily use](#daily-use)
 - [Upgrading](#upgrading)
 - [Cost and limits](#cost-and-limits)
@@ -64,9 +65,10 @@ Details: [layer-5-ai-reviewer.md](../skills/trust-pyramid/references/layer-5-ai-
 ## Known bypasses
 
 A green check means the checks that ran found nothing; it does not replace reviewing the changes that
-matter. In short: a pull request can edit its own workflow file, its code runs in the same CI job as the
-gates, new config files are not restored from the base branch, local gates can be switched off, and
-reviewer evidence can be hollow. The full list, with what helps against each, is in
+matter. In short: a pull request can edit its own workflow file, its code can interfere with the CI job
+`check` (not with `policy`), config files that the protected list does not name can change a check, local
+gates can be switched off, and reviewer evidence can be hollow. [Protection levels](PROTECTION.md)
+says what each setup stops. The full list, with what helps against each, is in
 [gates.md](../skills/trust-pyramid/references/gates.md#known-bypasses).
 
 ## Daily use

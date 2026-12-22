@@ -1,18 +1,25 @@
-# Trust Pyramid quality gates: deterministic checks (scripts/check.sh) on every PR.
+# Trust Pyramid quality gates: deterministic checks (scripts/check.sh) on every PR, in two jobs.
+#
+#   policy  lint, boundary rules and the suppression scan. Rules, config and tools come from the BASE
+#           branch; the PR's files are only read. None of the PR's code runs here: no install scripts, no
+#           tests, no builds (scripts/policy-check.sh).
+#   check   installs the PR's dependencies and runs everything: type checks, tests, builds, and lint again
+#           (with the PR's tool versions). The PR's code runs here, so it could interfere with this job,
+#           but not with policy, which runs on another machine.
 #
 # Install only the workflows for the layers the project has (references/gates.md, "CI"):
-#   quality.yml         check        always (Layer 2 + gates)
-#   quality-smoke.yml   smoke        when verify/ is installed (Layer 3)
-#   quality-review.yml  ai-review,   when the AI reviewer is installed and the API key secret is set
-#                       review-gate  (Layer 5)
-# Make "check" (and "smoke", if installed) required status checks (Settings -> Branches). ai-review and
-# review-gate are advisory: leave them out. Teams also enable "Require review from Code Owners"; a
-# single maintainer cannot approve their own PR, so skip approvals there. Private repositories on GitHub Free have no branch protection: the checks
-# are then advisory (see references/gates.md, "Branch protection").
+#   quality.yml         policy, check  always (Layer 2 + gates)
+#   quality-smoke.yml   smoke          when verify/ is installed (Layer 3)
+#   quality-review.yml  ai-review,     when the AI reviewer is installed and the API key secret is set
+#                       review-gate    (Layer 5)
+# Make "policy" and "check" (and "smoke", if installed) required status checks (Settings -> Branches). ai-review and
+# review-gate are advisory: leave them out. For each required check choose "GitHub Actions" as the source, or
+# anyone with write access can set it to green. "Require review from Code Owners" makes changes to the
+# gate files need a person: levels and steps in docs/PROTECTION.md of the trust-pyramid repository. Private
+# repositories on GitHub Free have no branch protection: the checks are then advisory.
 #
-# Every job runs the BASE branch's copy of the gate scripts and protected files
-# (scripts/trusted-check.sh): a PR that deletes a check or turns a rule off is still checked
-# with the rules as they were before the PR. The PR that introduces the gates is the exception
+# Both jobs use the BASE branch's copy of the gate scripts and protected files: a PR that deletes a check
+# or turns a rule off is still checked with the base branch's rules. The PR that introduces the gates is the exception
 # ("Gate bootstrap": the base has no copy yet), and says so in a warning. This file itself is not
 # covered: GitHub runs the PR's own version of a workflow (references/gates.md, "Known bypasses").
 name: quality
@@ -29,6 +36,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      TRUST_GATE: ci
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      # Do not install anything here: the script installs the base branch's tools (scripts/check.sh, SETUP
+      # entries marked |policy). An install step in this folder would run the PR's install scripts.
+      - name: Policy with the base branch's rules, the PR's files as data
+        run: |
+          # The event's base.sha can be older than the base branch is now. GitHub's merge commit ($GITHUB_SHA)
+          # has the tip it was merged into as its first parent: use that, so the current rules apply.
+          if [ "$(git rev-parse HEAD)" = "${GITHUB_SHA:-}" ] && git rev-parse -q --verify "HEAD^2" >/dev/null; then BASE_SHA=$(git rev-parse "HEAD^1"); fi
+          if git cat-file -e "$BASE_SHA:scripts/policy-check.sh" 2>/dev/null; then
+            git show "$BASE_SHA:scripts/policy-check.sh" > "$RUNNER_TEMP/policy-check.sh"
+          else
+            cp scripts/policy-check.sh "$RUNNER_TEMP/policy-check.sh"  # bootstrap: this PR adds the policy job
+          fi
+          bash "$RUNNER_TEMP/policy-check.sh" "$BASE_SHA"
+
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 30  # a hung test fails the job instead of running for 6 hours
@@ -44,6 +76,9 @@ jobs:
       - run: npm ci --prefix web && npm ci --prefix server
       - name: Checks with the base branch's rules
         run: |
+          # The event's base.sha can be older than the base branch is now. GitHub's merge commit ($GITHUB_SHA)
+          # has the tip it was merged into as its first parent: use that, so the current rules apply.
+          if [ "$(git rev-parse HEAD)" = "${GITHUB_SHA:-}" ] && git rev-parse -q --verify "HEAD^2" >/dev/null; then BASE_SHA=$(git rev-parse "HEAD^1"); fi
           if git cat-file -e "$BASE_SHA:scripts/trusted-check.sh" 2>/dev/null; then
             git show "$BASE_SHA:scripts/trusted-check.sh" > "$RUNNER_TEMP/trusted-check.sh"
           else
