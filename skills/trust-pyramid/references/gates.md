@@ -33,7 +33,7 @@ hooks fall to the same tricks. Three defenses, all installed by this skill:
    `# noqa`, `# ruff: noqa`, `# type: ignore`, `# pyright: ignore`, `# mypy: ignore-errors`,
    `#[allow(...)]` and similar (the `FORMS` list in the script), and when a test file gains
    a skipped or focused test (`it.skip`, `test.only`, `describe.skip`, `xit`, `{ skip: true }`,
-   `@pytest.mark.skip`, `pytest.skip()`, `@unittest.skip`, Go `t.Skip()`). Exceptions go into
+   `@pytest.mark.skip`, `pytestmark = pytest.mark.skip`, `pytest.skip()`, `@unittest.skip`, Go `t.Skip()`). Exceptions go into
    `quality/allowed-suppressions.txt`, which is protected. A deleted test is not detected. In CI it
    looks at what the branch added since it left the base branch (the merge base), so the checkout needs
    the full history (`fetch-depth: 0`). Not scanned: lint fixtures, and a copy of this skill in

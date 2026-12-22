@@ -47,6 +47,11 @@ jobs:
             echo "::warning title=Gate bootstrap::The base branch has no review gate yet (this PR adds it); using this PR's reviewer prompt and review gate."
             cp scripts/review-gate.mjs "$RUNNER_TEMP/review-gate.mjs"
           fi
+      # Only this run's reviewer (or its cached review) may write the review. A PR that commits
+      # .ai-review/review.json with [] would otherwise count as "no findings" when the reviewer writes nothing.
+      - name: Remove a review file that came with the PR
+        run: |
+          rm -f .ai-review/review.json
       - id: cache
         uses: actions/cache@v4
         with:
@@ -79,10 +84,15 @@ jobs:
 
       # Record which commit was reviewed: the review gate proves each confirmed finding red on this
       # commit and green on the PR head, which also covers bugs the PR itself introduced.
-      - if: steps.cache.outputs.cache-hit != 'true'
+      - name: Record the reviewed commit
+        if: steps.cache.outputs.cache-hit != 'true'
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          if [ ! -s .ai-review/review.json ]; then
+            echo "::error title=No AI review::The reviewer wrote no .ai-review/review.json, so nothing was reviewed. This is not \"no findings\"."
+            exit 1
+          fi
           node --input-type=module -e "
             import fs from 'node:fs';
             import { extractFindings } from '${{ runner.temp }}/review-gate.mjs';
@@ -113,6 +123,9 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v5
         with: { node-version: 22 }
+      - name: Remove a review file that came with the PR
+        run: |
+          rm -f .ai-review/review.json
       - uses: actions/download-artifact@v4
         with: { name: ai-review, path: .ai-review }
       # TODO(trust-pyramid): install dependencies so confirmed-finding tests can run on head
